@@ -1,0 +1,81 @@
+# Mega Man Maverick Hunter X function study
+
+Static function inventory of the USA PSP disc (ULUS-10068).
+
+## Results
+
+| Executable | Indexed entries | PSP import stubs | Functions excluding stubs | Total body bytes excluding stubs |
+| --- | ---: | ---: | ---: | ---: |
+| Maverick Hunter X (`BOOT.BIN`) | 6,603 | 176 | 6,427 | 1,671,668 |
+| `rockmana.prx` | 3,423 | 194 | 3,229 | 767,324 |
+
+| Executable | Smallest | Median | Mean | 90th percentile | Largest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Maverick Hunter X (`BOOT.BIN`) | 8 B | 116 B | 260.1 B | 624 B | 5,384 B at `0883034c` |
+| `rockmana.prx` | 8 B | 116 B | 237.6 B | 556 B | 5,096 B at `088b85a8` |
+
+Size statistics exclude PSP import stubs. The 90th percentile uses the
+nearest rank in the sorted list of function sizes.
+
+## Function indexes
+
+- [Maverick Hunter X main executable](index/main-functions.csv)
+- [Separate `rockmana.prx` module](index/rockmana-functions.csv)
+
+Each row contains the Ghidra analysis address, function name, body size in bytes,
+disassembled instruction count, and flags for PSP import stubs and Ghidra thunks.
+Body size sums all the address ranges Ghidra assigned to the function, including
+noncontiguous ranges. It can include bytes Ghidra did not disassemble. The index
+includes functions with entry points in executable memory. An entry in a
+`.sceStub.text` section is flagged as a PSP import stub. Auto-analysis can miss
+functions or infer incorrect boundaries. Addresses use the selected image base of `0x08804000`
+for each binary, so the two address spaces are independent.
+
+The main index uses the disc's plaintext `BOOT.BIN`. The disc also contains a
+packaged `EBOOT.BIN` whose executable payload was not compared in this pass.
+The main executable references `module_a/rockmana.prx`, and the disc includes
+`trial_rockman_pack` resources. That evidence suggests the module belongs to
+the bundled Rockman trial. The index covers those two binaries and excludes
+the disc's PSP support modules and firmware updater.
+
+## Inputs
+
+| Disc path or file | SHA-256 |
+| --- | --- |
+| `Mega Man - Maverick Hunter X (USA).iso` | `da9d4b1a4af58a8e7b4fab325dcc95c44df7e2124f9b1edbf4284491bc69db27` |
+| `PSP_GAME/SYSDIR/BOOT.BIN` | `b09b44b822b3159a3cfbe320e9556428f1e525b16497f6e7767b34e84134868a` |
+| `PSP_GAME/USRDIR/module_a/rockmana.prx` | `d69febf4a6ea1885af8edc5df4c4d36fedf5a72f51e42945af2d0067284f5229` |
+
+## Reproduce the index
+
+From the repository root in PowerShell, point `$iso` at your disc image and
+`$ghidra` at Ghidra 12.1.4 with the Allegrex extension 21.4 installed. Use fresh
+project names when repeating the import.
+
+```powershell
+$root = (Get-Location).Path
+$iso = 'C:/path/to/Mega Man - Maverick Hunter X (USA).iso'
+$ghidra = 'C:/path/to/ghidra_12.1.4_PUBLIC'
+$sevenZip = 'C:/Program Files/7-Zip/7z.exe'
+
+New-Item -ItemType Directory -Force "$root/local/disc", "$root/local/projects" | Out-Null
+$env:XDG_CONFIG_HOME = "$root/local/config"
+$env:XDG_CACHE_HOME = "$root/local/cache"
+
+& $sevenZip x "-o$root/local/disc" $iso 'PSP_GAME/SYSDIR/BOOT.BIN' 'PSP_GAME/USRDIR/module_a/rockmana.prx'
+if ($LASTEXITCODE -ne 0) { throw 'Disc extraction failed.' }
+
+$options = @(
+    '-loader', 'PspElfLoader', '-processor', 'Allegrex:LE:32:default',
+    '-loader-imagebase', '0x08804000', '-analysisTimeoutPerFile', '360',
+    '-max-cpu', '4', '-scriptPath', "$root/tools",
+    '-postScript', 'ExportFunctionSizes.java'
+)
+
+$headless = "$ghidra/support/analyzeHeadless.bat"
+& $headless "$root/local/projects" MaverickHunterX -import "$root/local/disc/PSP_GAME/SYSDIR/BOOT.BIN" @options "$root/index/main-functions.csv"
+& $headless "$root/local/projects" Rockmana -import "$root/local/disc/PSP_GAME/USRDIR/module_a/rockmana.prx" @options "$root/index/rockmana-functions.csv"
+```
+
+Git tracks the exporter and derived metadata. Store extracted executables,
+Ghidra projects, and logs in the ignored `local/` directory.
