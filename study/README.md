@@ -60,6 +60,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   When those cases leave a branch outcome uncovered, the checker uses
   the original execution trace to vary individual input fields read
   before that branch. It preserves the other inputs and mock responses.
+- **Fixed integer branches.** The checker follows register facts through
+  the original instruction words, including delay slots and loop joins.
+  An outcome proved fixed by those facts requires a matching fixture.
+  A fixture that contradicts a proof fails the check.
   Functions with shared forward branch targets can use labeled C blocks so
   multiple paths share the same continuation. The translator checks that
   every modeled register read has a value on all incoming paths and emits
@@ -171,7 +175,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 103 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 106 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

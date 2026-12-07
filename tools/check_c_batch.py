@@ -11,6 +11,7 @@ from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
+from branch_facts import proven_directions
 from call_control_flow import LOOP_VISITS
 from compare_builds import BASE, psp_text
 from elf_data import ImageTrials, LoadedData
@@ -575,6 +576,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             function.restype = ctypes.c_uint32
         branches, seeds = branch_fixture_values(body)
         directions = required_branch_directions(body, branches) | destinations.keys()
+        proofs = proven_directions(call_instruction_profile(body)[0])
         seen_branches = set()
         call_coverage = CallCoverage(address, evidence, cyclic=backward or bool(call_instruction_profile(body)[1]))
         tested = 0
@@ -686,6 +688,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             finally:
                 if field is None and not loaded:
                     image_fixtures.observe(index, expected_events)
+            verify_branch_proofs(symbol, proofs, decisions)
             if field is None:
                 field_fixtures.observe(index, decisions, seen_branches)
             new_call_witness = call_coverage.observe(expected_events)
@@ -789,8 +792,9 @@ def branch_source_is_unsigned_load(instructions, branch, register, branches):
 
 
 def required_branch_directions(original, branches):
-    instructions = [word for word, in struct.iter_unpack("<I", original)]
-    forward_only = not original_loop_targets(instructions)
+    instructions, loop_targets = call_instruction_profile(original)
+    forward_only = not loop_targets
+    proofs = proven_directions(instructions) if branches else {}
     directions = set()
     for pc in branches:
         word = instructions[pc]
@@ -807,8 +811,16 @@ def required_branch_directions(original, branches):
             outcomes = (bool(rt & 1),)
         else:
             outcomes = (False, True)
+        if pc in proofs and proofs[pc] in outcomes:
+            outcomes = (proofs[pc],)
         directions.update((pc, outcome) for outcome in outcomes)
     return directions
+
+
+def verify_branch_proofs(symbol, proofs, decisions):
+    for pc, outcome in decisions:
+        if isinstance(outcome, bool) and pc in proofs and outcome != proofs[pc]:
+            raise ValueError(f"{symbol} contradicted its static branch proof at +0x{pc * 4:x}")
 
 
 TARGETED_LEAF_BASE = 0x1800
@@ -873,6 +885,7 @@ def check_new_leaves(library, originals):
         branches, branch_cases = branch_fixture_values(original)
         decisions = set()
         all_directions = required_branch_directions(original, branches)
+        proofs = proven_directions(call_instruction_profile(original)[0]) if branches else {}
         baseline_cases = [(*case, False, ()) for case in fixtures]
         targeted_cases = [((0x89ABCDEF, TARGETED_LEAF_BASE, 1, 0x20, 0x30), 0, False, fields)
                           for fields in BRANCH_MEMORY_CASES.get(symbol, ())]
@@ -904,6 +917,7 @@ def check_new_leaves(library, originals):
 
             expected_events = []
             expected = original_leaf(original, inputs, *memory_hooks(expected_events), decisions)
+            verify_branch_proofs(symbol, proofs, decisions)
             if library is not None:
                 actual_events = []
                 read, write = memory_hooks(actual_events)
@@ -1172,6 +1186,7 @@ def check_cop1(library, bodies):
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
         targets = required_branch_directions(body, branches)
+        proofs = proven_directions(tuple(words)) if branches else {}
         if library is not None:
             function = getattr(library, symbol)
             function.argtypes = [ctypes.POINTER(Memory), ctypes.POINTER(State)]
@@ -1232,6 +1247,7 @@ def check_cop1(library, bodies):
                 expected = original_cop1(body, incoming, fprs, condition, *hooks(expected_events), decisions)
             except OutsideCop1Profile:
                 continue
+            verify_branch_proofs(symbol, proofs, decisions)
             if variation is not None and tested >= 5 and not decisions - covered:
                 continue
             if library is not None:
@@ -1317,6 +1333,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
         required = required_branch_directions(body, branches) | destinations.keys()
+        proofs = proven_directions(tuple(words)) if branches else {}
         call_coverage = CallCoverage(address, evidence, cyclic=backward or bool(call_instruction_profile(body)[1]))
         seen_branches = set()
         if library is not None:
@@ -1456,6 +1473,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             finally:
                 if field is None and not loaded:
                     image_fixtures.observe(i, expected_events)
+            verify_branch_proofs(symbol, proofs, decisions)
             if field is None:
                 field_fixtures.observe(i, decisions, seen_branches)
             has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
