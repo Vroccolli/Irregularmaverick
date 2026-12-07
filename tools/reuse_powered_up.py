@@ -165,7 +165,7 @@ def covered_cop1_candidates(rows, count):
     for row in rows:
         if len(selected) == count:
             break
-        _, gaps = check_cop1(None, {row[0]: row[3]})
+        _, gaps = check_cop1(None, {f"mhx_{row[0]}": row[3]})
         if not gaps:
             selected.append(row)
     return selected

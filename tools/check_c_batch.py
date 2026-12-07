@@ -836,6 +836,18 @@ def original_cop1(body, incoming, fprs, condition, read, write, decisions):
     raise ValueError("Original COP1 leaf did not return")
 
 
+COP1_FIELD_CASES = {
+    "mhx_0883dc68": (((1024, 1, 0), (334, 2, 4)),),
+    "mhx_0885ac50": (((0x48, 4, 0xBF800000), (334, 2, 2)),),
+    "mhx_0885b284": (((0x48, 4, 0xBF800000), (334, 2, 2)),),
+    # These four position updates wrap at 2**31 while the per-frame increment is zero.
+    "mhx_08886750": (((0x18, 4, 0x4F000000), absolute_field(0x089EF680, 4, 0)),),
+    "mhx_0888aa08": (((0x14, 4, 0x4F000000), absolute_field(0x089EF680, 4, 0)),),
+    "mhx_0888e2a4": (((0x10, 4, 0x4F000000), absolute_field(0x089EF680, 4, 0)),),
+    "mhx_0889d52c": (((0x18, 4, 0x4F000000), absolute_field(0x089EF680, 4, 0)),),
+}
+
+
 def check_cop1(library, bodies):
     class Memory(ctypes.Structure):
         _fields_ = [("context", ctypes.c_void_p), ("read", READ), ("write", WRITE)]
@@ -845,6 +857,7 @@ def check_cop1(library, bodies):
                     ("condition", ctypes.c_uint32)]
 
     pool = tuple(map(encode_fp32, (0.0, -0.0, 1.0, -1.0, 0.25, -0.5, 1.5, 2.0, 3.0, 4.0, 16.0, 32.0)))
+    wide_pool = (*pool, *map(encode_fp32, (-32.0, -2.0, -0.25, 2 ** -12, 0.125, 10.0, 100.0)))
     comparisons = 0
     gaps = {}
     for symbol, body in bodies.items():
@@ -859,19 +872,44 @@ def check_cop1(library, bodies):
         covered = set()
         tested = 0
         normal_inputs = [(0x16273849, 0x1800, i, 0x2100, 0x3800) for i in range(len(pool))]
-        candidates = [*normal_inputs, *(inputs for inputs, _, _ in seeds)] if branches else normal_inputs
-        for i, incoming in enumerate(candidates):
-            fprs = tuple(pool[(i + lane * (1 + (i // len(pool)) % 5)) % len(pool)] for lane in range(32))
+        uniform = [*normal_inputs, *(inputs for inputs, _, _ in seeds)] if branches else normal_inputs
+        candidates = [(incoming, None, ()) for incoming in uniform]
+        if branches:
+            candidates.extend((normal_inputs[0], None, fields) for fields in COP1_FIELD_CASES.get(symbol, ()))
+            candidates.extend(((0x16273849, 0x1800, 0x2600 if i % 2 else i % 32, 0x2100, 0x3800), i, ())
+                              for i in range(1024))
+        immediates = {word & 65535 for word in words if word >> 26 in (9, 10, 11, 12, 13, 14)}
+        memory_choices = (*wide_pool, 0, 1, 2, 4, 0x2600, 0x2100, *sorted(immediates),
+                          *(value << 16 for value in (1, 2, 4, 8, 0x10)))
+        for i, (incoming, variation, fields) in enumerate(candidates):
+            floating_choices = wide_pool if variation is not None else pool
+            fprs = tuple(floating_choices[(i + lane * (1 + (i // len(pool)) % 5)) % len(floating_choices)]
+                         for lane in range(32))
             condition = i & 1
             initial = pool[(i // 3) % len(pool)]
 
             def hooks(events):
-                memory = {}
+                memory = {
+                    (incoming[1] + offset + index) & MASK32: byte
+                    for offset, width, value in fields
+                    for index, byte in enumerate(value.to_bytes(width, "little"))
+                }
+
+                def initial_byte(address):
+                    word = initial
+                    if variation is not None:
+                        key = ((address & ~3) ^ (variation * 0x9E3779B1)) & MASK32
+                        key = ((key ^ (key >> 16)) * 0x7FEB352D) & MASK32
+                        key = ((key ^ (key >> 15)) * 0x846CA68B) & MASK32
+                        key ^= key >> 16
+                        choices = memory_choices if variation % 3 else wide_pool
+                        word = choices[key % len(choices)]
+                    return (word >> (8 * (address & 3))) & 255
 
                 def read(address, width):
                     events.append(("read", address, width))
                     return sum(memory.get((address + index) & MASK32,
-                                          (initial >> (8 * ((address + index) & 3))) & 255)
+                                          initial_byte((address + index) & MASK32))
                                << (8 * index) for index in range(width))
 
                 def write(address, width, value):
@@ -886,6 +924,8 @@ def check_cop1(library, bodies):
             try:
                 expected = original_cop1(body, incoming, fprs, condition, *hooks(expected_events), decisions)
             except OutsideCop1Profile:
+                continue
+            if variation is not None and tested >= 5 and not decisions - covered:
                 continue
             if library is not None:
                 actual_events = []
