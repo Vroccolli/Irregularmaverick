@@ -270,6 +270,19 @@ DIRECT_BRANCH_CASES = {
 }
 
 
+def extra_call_fixtures(seeds):
+    """Vary child outputs independently of adjacent memory fields."""
+    for inputs, seed, _ in seeds:
+        if inputs[1] != 0x1800:
+            continue
+        for result in (0, 1, MASK32, 0x80000000):
+            yield inputs, 0x210000, 0x08402588, result, seed, (), True
+        if seed:
+            for bit in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512):
+                for high in (False, True):
+                    yield inputs, 0x210000, 0x08402588, 1, (seed, bit, high), (), True
+
+
 def check_direct_calls(library, direct_calls):
     callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
@@ -317,12 +330,14 @@ def check_direct_calls(library, direct_calls):
         seen_branches = set()
         seen_sites = set()
         expected_sites = [(int(site["target"], 16), address + 4 * (site["word"] + 2)) for site in evidence]
-        cases = [(*fixture, None, ()) for fixture in fixtures]
-        cases.extend((fixtures[0][0], 0x210000, 0x08402588, result, None, fields)
+        cases = [(*fixture, None, (), False) for fixture in fixtures]
+        cases.extend((fixtures[0][0], 0x210000, 0x08402588, result, None, fields, False)
                      for result, fields in DIRECT_BRANCH_CASES.get(symbol, ()))
-        cases.extend((inputs, 0x210000, 0x08402588, seed, seed, ()) for inputs, seed, _ in seeds)
-        for inputs, sp, ra, result, seed, fields in cases:
+        cases.extend((inputs, 0x210000, 0x08402588, seed, seed, (), False) for inputs, seed, _ in seeds)
+        cases.extend(extra_call_fixtures(seeds))
+        for inputs, sp, ra, result, seed, fields, supplemental in cases:
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
+            seen_before = set(seen_branches)
 
             def hooks(events):
                 memory = {
@@ -334,9 +349,13 @@ def check_direct_calls(library, direct_calls):
 
                 def read(at, width):
                     events.append(("read", at, width))
+                    fill = seed
+                    if isinstance(seed, tuple):
+                        value, mask, high = seed
+                        fill = value if bool(at & mask) == high else 0
                     return sum(memory.get((at + index) & MASK32,
-                                          ((at + index) >> 2 ^ 0x6E) & 255 if seed is None
-                                          else (seed >> (index * 8)) & 255)
+                                          ((at + index) >> 2 ^ 0x6E) & 255 if fill is None
+                                          else (fill >> (index * 8)) & 255)
                                << (8 * index) for index in range(width))
 
                 def write(at, width, value):
@@ -352,8 +371,11 @@ def check_direct_calls(library, direct_calls):
                     ordinal += 1
                     write(0x41000000 + (target & 0xFFFF), 4, value)
                     if context:
-                        outputs = {reg: (value ^ (reg * 0x7F030B01) ^ arguments[reg % 4]) & MASK32
-                                   for reg in volatile}
+                        outputs = {
+                            reg: value if supplemental
+                            else (value ^ (reg * 0x7F030B01) ^ arguments[reg % 4]) & MASK32
+                            for reg in volatile
+                        }
                         outputs[2] = value
                         return outputs
                     return value
@@ -367,7 +389,10 @@ def check_direct_calls(library, direct_calls):
             used_sites = set(actual_sites)
             if actual_sites != [site for site in expected_sites if site in used_sites]:
                 raise ValueError(f"Original call event does not match the recorded target/link for {symbol}")
+            has_new_coverage = bool(used_sites - seen_sites or seen_branches - seen_before)
             seen_sites.update(used_sites)
+            if supplemental and not has_new_coverage:
+                continue
             if library is not None:
                 actual_events = []
                 read, write, call = hooks(actual_events)
