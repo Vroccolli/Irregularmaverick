@@ -13,6 +13,7 @@ from pathlib import Path
 
 from call_control_flow import LOOP_VISITS
 from compare_builds import BASE, psp_text
+from extended_call import EXTENDED_ARGUMENTS, extra_arguments
 from field_fixtures import BranchTrace, FieldFixtures
 from mapped_text import MappedText
 from native_study import build_library
@@ -85,6 +86,8 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
                 if calls is not None or not row.get("call_register_context"):
                     raise ValueError(f"{address} has inconsistent leaf stack-context evidence")
                 calls = []
+            if row.get(EXTENDED_ARGUMENTS) and (calls is None or not row.get("call_register_context")):
+                raise ValueError(f"{address} has inconsistent extended argument evidence")
             data_relocations = row.get("data_relocations", ())
             original = original_at(hunter, address, size, calls, data_relocations)
             if digest(original) != row["psp_body_sha256"] or (not calls and not address_independent(original)):
@@ -120,8 +123,8 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
                     if site.get("psp_import_stub", False) != import_stub:
                         raise ValueError(f"Call target import classification differs at {address}")
                 catalog = cop1_calls if row.get("cop1_call_context") else direct_calls
-                catalog[row["symbol"]] = (int(address, 16), projected_body, calls,
-                                         row.get("call_register_context", False))
+                context = EXTENDED_ARGUMENTS if row.get(EXTENDED_ARGUMENTS) else row.get("call_register_context", False)
+                catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context)
             source_paths.add(row["source"])
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -296,10 +299,12 @@ def call_instruction_profile(body):
     return instructions, frozenset(original_loop_targets(instructions))
 
 
-def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call, floating=None):
+def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call,
+                         floating=None, extra=()):
     instructions, loop_targets = call_instruction_profile(body)
     registers = [0] * 34
     registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
+    registers[8:8 + len(extra)] = extra
     registers[16:24] = saved
     fpr, condition = (list(floating[0]), floating[1]) if floating is not None else (None, None)
 
@@ -334,7 +339,7 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
                 target = BASE + (instruction & 0x03FFFFFF) * 4
             registers[31] = address + pc * 4 + 8
             run(instructions[pc + 1], registers, read, write)
-            arguments = (target, registers[31], registers[29], registers[4:8])
+            arguments = (target, registers[31], registers[29], registers[4:8 + len(extra)])
             if fpr is None:
                 result = call(*arguments)
             else:
@@ -476,6 +481,9 @@ def check_direct_calls(library, direct_calls):
     class ContextInputs(ctypes.Structure):
         _fields_ = [("base", Inputs), ("saved", saved_regs)]
 
+    class ExtendedInputs(ctypes.Structure):
+        _fields_ = [*ContextInputs._fields_, ("extra", ctypes.c_uint32 * 4)]
+
     fixtures = (
         ((0x11223344, 0x1800, 0x3700, 0x5000, 0x35), 0x00210000, 0x08402588, 0),
         ((0x00FFFFFF, 0xFFFFFF00, 0x8, 0x1110, 0xFFFF), 0xFFF10000, 0x08918888, MASK32),
@@ -486,9 +494,13 @@ def check_direct_calls(library, direct_calls):
     comparisons = 0
     coverage = {}
     for symbol, (address, body, evidence, context) in direct_calls.items():
+        extended = context == EXTENDED_ARGUMENTS
+        argument_count = 8 if extended else 4
         if library is not None:
             function = getattr(library, symbol)
             environment_type, inputs_type = (ContextEnvironment, ContextInputs) if context else (Environment, Inputs)
+            if extended:
+                inputs_type = ExtendedInputs
             function.argtypes = [ctypes.POINTER(environment_type), ctypes.POINTER(inputs_type)]
             function.restype = ctypes.c_uint32
         branches, seeds = branch_fixture_values(body)
@@ -517,6 +529,9 @@ def check_direct_calls(library, direct_calls):
                     cases.extend((inputs, 0x210000, 0x08402588, base, fill, (), True)
                                  for inputs, _, _, _ in fixtures
                                  for fill in (0, 1, *INDIRECT_WITNESSES[:2]))
+        if extended:
+            cases.extend((fixtures[i % len(fixtures)][0], 0x210000, 0x08402588,
+                          i % 4, (0, 1, 0x08804000)[i % 3], (), True) for i in range(24))
         field_fixtures = FieldFixtures(directions, branch_input_words(call_instruction_profile(body)[0]))
 
         def trials():
@@ -525,6 +540,7 @@ def check_direct_calls(library, direct_calls):
 
         for index, field in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
+            extra = extra_arguments(inputs, index) if extended else ()
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
 
             def hooks(events):
@@ -565,7 +581,7 @@ def check_direct_calls(library, direct_calls):
                     if context:
                         outputs = {
                             reg: value if supplemental
-                            else (value ^ (reg * 0x7F030B01) ^ arguments[reg % 4]) & MASK32
+                            else (value ^ (reg * 0x7F030B01) ^ arguments[reg % argument_count]) & MASK32
                             for reg in volatile
                         }
                         outputs[2] = value
@@ -578,7 +594,7 @@ def check_direct_calls(library, direct_calls):
             decisions = BranchTrace(expected_events) if field is None else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
-                                                *hooks(expected_events))
+                                                *hooks(expected_events), extra=extra)
             except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile):
                 continue
             if field is None:
@@ -595,12 +611,14 @@ def check_direct_calls(library, direct_calls):
                 state = Inputs(*inputs, sp, ra)
                 if context:
                     def invoke(_, target, link, stack, args, output):
-                        actual = call(target, link, stack, args[:4])
+                        actual = call(target, link, stack, args[:argument_count])
                         for i, reg in enumerate(volatile):
                             output.contents[i] = actual[reg]
 
                     environment = ContextEnvironment(memory, context_callback(invoke))
-                    state = ContextInputs(state, saved_regs(*saved))
+                    registers = state, saved_regs(*saved)
+                    state = (ExtendedInputs(*registers, (ctypes.c_uint32 * 4)(*extra))
+                             if extended else ContextInputs(*registers))
                 else:
                     environment = Environment(
                         memory, callback(lambda _, target, link, stack, args: call(target, link, stack, args[:4])),
@@ -1157,6 +1175,9 @@ def check_cop1_calls(library, bodies):
     class ContextInputs(ctypes.Structure):
         _fields_ = [("base", BaseInputs), ("saved", ctypes.c_uint32 * 8)]
 
+    class ExtendedContextInputs(ctypes.Structure):
+        _fields_ = [*ContextInputs._fields_, ("extra", ctypes.c_uint32 * 4)]
+
     class Floating(ctypes.Structure):
         _fields_ = [("fpr", ctypes.c_uint32 * 32), ("condition", ctypes.c_uint32)]
 
@@ -1165,6 +1186,9 @@ def check_cop1_calls(library, bodies):
 
     class Inputs(ctypes.Structure):
         _fields_ = [("base", ContextInputs), ("floating", Floating)]
+
+    class ExtendedInputs(ctypes.Structure):
+        _fields_ = [("base", ExtendedContextInputs), ("floating", Floating)]
 
     volatile = (*range(1, 16), 24, 25)
     returned_regs = ctypes.c_uint32 * len(volatile)
@@ -1185,7 +1209,10 @@ def check_cop1_calls(library, bodies):
     gpr_pool = (0, 1, 2, 4, 0x2600, 0x2100, 0x3800, MASK32)
     comparisons = 0
     coverage = {}
-    for symbol, (address, body, evidence, _context) in bodies.items():
+    for symbol, (address, body, evidence, context) in bodies.items():
+        extended = context == EXTENDED_ARGUMENTS
+        inputs_type = ExtendedInputs if extended else Inputs
+        argument_count = 8 if extended else 4
         words = [word for word, in struct.iter_unpack("<I", body)]
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
@@ -1194,7 +1221,7 @@ def check_cop1_calls(library, bodies):
         seen_branches = set()
         if library is not None:
             function = getattr(library, symbol)
-            function.argtypes = [ctypes.POINTER(Environment), ctypes.POINTER(Inputs)]
+            function.argtypes = [ctypes.POINTER(Environment), ctypes.POINTER(inputs_type)]
             function.restype = ctypes.c_uint32
         tested = 0
         fixtures = [(0x16273849, 0x1800, i, 0x2100, 0x3800) for i in gpr_pool]
@@ -1206,6 +1233,8 @@ def check_cop1_calls(library, bodies):
         if branches:
             fixtures.extend((0x16273849, 0x1800, 0x2600 if i & 1 else i % 256, 0x2100, 0x3800)
                             for i in range(768))
+        if extended:
+            fixtures.extend((0x16273849, 0x1800, i % 8, 0x2100, 0x3800) for i in range(24))
         indirect_start = len(fixtures)
         if any("target_register" in site for site in evidence):
             fixtures.extend((0x16273849, 0x1800, value, 0x2100, pointer)
@@ -1235,6 +1264,7 @@ def check_cop1_calls(library, bodies):
 
         for i, field in trials():
             incoming = fixtures[i]
+            extra = extra_arguments(incoming, i) if extended else ()
             pointer = (INDIRECT_WITNESSES[(i - indirect_start) // 4]
                        if indirect_start <= i < indirect_stop else None)
             override_at, override_value = (overrides[i - indirect_stop]
@@ -1302,7 +1332,7 @@ def check_cop1_calls(library, bodies):
             decisions = BranchTrace(expected_events) if field is None else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
-                                                *hooks(expected_events), floating=(fprs, initial_condition))
+                                                *hooks(expected_events), floating=(fprs, initial_condition), extra=extra)
             except (OutsideCop1Profile, OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile):
                 continue
             if field is None:
@@ -1315,7 +1345,7 @@ def check_cop1_calls(library, bodies):
                 read, write, call = hooks(actual_events)
 
                 def invoke(_, target, link, stack, args, floating_in, integer_out, float_out):
-                    integer, floats, flag = call(target, link, stack, args[:4],
+                    integer, floats, flag = call(target, link, stack, args[:argument_count],
                                                  floating_in.contents.fpr, floating_in.contents.condition)
                     integer_out.contents[:] = [integer[reg] for reg in volatile]
                     float_out.contents.fpr[:] = floats
@@ -1324,9 +1354,10 @@ def check_cop1_calls(library, bodies):
                 memory = Memory(None, READ(lambda _, at, width: read(at, width)),
                                 WRITE(lambda _, at, width, value: write(at, width, value)))
                 environment = Environment(memory, callback(invoke))
-                state = Inputs(ContextInputs(BaseInputs((ctypes.c_uint32 * 5)(*incoming), sp, ra),
-                                             (ctypes.c_uint32 * 8)(*saved)),
-                               Floating((ctypes.c_uint32 * 32)(*fprs), initial_condition))
+                registers = BaseInputs((ctypes.c_uint32 * 5)(*incoming), sp, ra), (ctypes.c_uint32 * 8)(*saved)
+                integer_inputs = (ExtendedContextInputs(*registers, (ctypes.c_uint32 * 4)(*extra))
+                                  if extended else ContextInputs(*registers))
+                state = inputs_type(integer_inputs, Floating((ctypes.c_uint32 * 32)(*fprs), initial_condition))
                 result_word = function(ctypes.byref(environment), ctypes.byref(state))
                 if (result_word, tuple(state.floating.fpr), state.floating.condition) != expected or actual_events != expected_events:
                     raise ValueError(f"COP1 call behavior diverged for {symbol}, fixture {i}")

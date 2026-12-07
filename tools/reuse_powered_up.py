@@ -14,6 +14,7 @@ from pathlib import Path
 from call_studies import COP1_CALL_HEADER, CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
 from cop1_studies import HEADER as COP1_HEADER, cop1_source, reconstruct_cop1
+from extended_call import EXTENDED_ARGUMENTS, HEADER as EXTENDED_CALL_HEADER
 from leaf_studies import (
     HEADER, candidate_source, is_branch, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
@@ -179,7 +180,8 @@ def covered_call_candidates(wrappers, count, cache_path=None):
 
     cache = {}
     if cache_path is not None:
-        checker_files = ("check_c_batch.py", "call_control_flow.py", "field_fixtures.py", "hilo_studies.py")
+        checker_files = ("check_c_batch.py", "call_control_flow.py", "extended_call.py",
+                         "field_fixtures.py", "hilo_studies.py")
         version = digest(json.dumps([
             sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
         ]).encode())
@@ -197,7 +199,7 @@ def covered_call_candidates(wrappers, count, cache_path=None):
         if len(selected) == count:
             break
         address, _, _, sites, context, projected, _, floating = candidate
-        if (floating or any("target_register" in site for site in sites)
+        if (floating or context == EXTENDED_ARGUMENTS or any("target_register" in site for site in sites)
                 or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
             key = digest(json.dumps([address, sites, context, floating, digest(projected)],
                                     sort_keys=True).encode())
@@ -267,7 +269,7 @@ def main():
     wrappers = sorted(
         call_candidates(hunter_elf, hunter, completed | {row[0] for row in remaining}
                         | {row[0] for row in additional}, mapped, imports),
-        key=lambda row: (bool(row[6]), row[4], len(row[3]), -len(row[1]), row[0]),
+        key=lambda row: (bool(row[6]), bool(row[4]), len(row[3]), -len(row[1]), row[0]),
     )
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
@@ -368,6 +370,7 @@ def main():
                 **({"stack_context_leaf": True} if not metadata else
                    {"direct_call": metadata[0]} if len(metadata) == 1 else {"direct_calls": metadata}),
                 **({"call_register_context": True} if context else {}),
+                **({EXTENDED_ARGUMENTS: True} if context == EXTENDED_ARGUMENTS else {}),
                 **({"cop1_call_context": True} if floating else {}),
                 **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
                    if data_relocations else {}),
@@ -376,7 +379,10 @@ def main():
                           source: call_source(new_sources)})
         if any(context for _, _, context, _ in new_sources):
             generated["src/mhx/call_context.h"] = CONTEXT_HEADER.encode()
-        if any(floating for _, _, _, floating in new_sources):
+        extended = any(context == EXTENDED_ARGUMENTS for _, _, context, _ in new_sources)
+        if extended:
+            generated["src/mhx/extended_call.h"] = EXTENDED_CALL_HEADER.encode()
+        if extended or any(floating for _, _, _, floating in new_sources):
             generated.update({"src/mhx/cop1.h": COP1_HEADER.encode(), "src/mhx/cop1_call.h": COP1_CALL_HEADER.encode()})
     for path, contents in generated.items():
         target = ROOT / path

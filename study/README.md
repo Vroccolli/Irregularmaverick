@@ -37,6 +37,11 @@ game. Download the HTML and open it locally to inspect and filter the map.
   Mock calls also perform an observable memory write. When a target is a
   PSP import stub, the manifest identifies it and the checks cover the
   game's call boundary. The import itself remains outside the C inventory.
+- **Extended argument registers.** Routines that consume incoming GPRs
+  8 through 11 use fixtures that supply those registers. For those routines,
+  the comparison checks all eight integer argument words at each modeled
+  call, including register changes in the delay slot.
+  [MIPS EABI register usage](https://dyncall.org/r1.3/manual.pdf#page=76)
 - **Conditional calls.** Fixed-frame routines may branch around calls or
   choose between call sites. The checker compares the ordered call sites
   actually reached in a fixture and requires coverage of every recorded
@@ -152,7 +157,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 97 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 99 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

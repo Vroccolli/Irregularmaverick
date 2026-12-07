@@ -3,6 +3,7 @@
 import struct
 
 from call_control_flow import control_flow_body
+from extended_call import EXTENDED_ARGUMENTS
 
 from compare_builds import BASE
 from cop1_studies import (
@@ -447,7 +448,9 @@ def reconstruct_call(decoded, address):
 
 
 def call_source(rows):
-    if any(floating for _, _, _, floating in rows):
+    if any(context == EXTENDED_ARGUMENTS for _, _, context, _ in rows):
+        header = "extended_call.h"
+    elif any(floating for _, _, _, floating in rows):
         header = "cop1_call.h"
     else:
         header = "call_context.h" if any(context for _, _, context, _ in rows) else "call_leaf.h"
@@ -455,7 +458,12 @@ def call_source(rows):
     if any("abort();" in statement for _, statements, _, _ in rows for statement in statements):
         lines.append("#include <stdlib.h>")
     for symbol, statements, context, floating in rows:
-        if floating:
+        if context == EXTENDED_ARGUMENTS:
+            if floating:
+                environment, inputs = "mhx_extended_cop1_environment", "mhx_extended_cop1_inputs"
+            else:
+                environment, inputs = "mhx_extended_environment", "const mhx_extended_inputs"
+        elif floating:
             environment, inputs = "mhx_cop1_call_environment", "mhx_cop1_call_inputs"
         elif context:
             environment, inputs = "mhx_context_environment", "const mhx_context_inputs"
@@ -513,13 +521,20 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                         statements = translate_context(current_context, address)
                     statements = statements or translate_conditional_context(current_context, address, floating)
                 if not statements or len(statements) > 250:
-                    compact = control_flow_body(
-                        current_context, address, floating, valid_stack_access=valid_stack_access,
+                    options = dict(
+                        valid_stack_access=valid_stack_access,
                         is_indirect_call=is_indirect_call, constant_branch=constant_branch,
                         relocated_target=relocated_target, volatile=VOLATILE,
                     )
+                    compact = control_flow_body(current_context, address, floating, **options)
                     if compact and (not statements or len(compact) < len(statements)):
                         statements = compact
+                    if not statements:
+                        statements = control_flow_body(
+                            current_context, address, floating, extended=True, **options,
+                        )
+                        if statements:
+                            expanded = EXTENDED_ARGUMENTS
             if statements:
                 direct_targets = dict(zip(direct, targets))
                 metadata = [

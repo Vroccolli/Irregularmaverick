@@ -30,7 +30,7 @@ def frame_epilogues(words, frame, restores):
 
 
 def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
-                      constant_branch, relocated_target, volatile):
+                      constant_branch, relocated_target, volatile, extended=False):
     words, frame, saves, restores, restore_start, calls = decoded
     entry = int(bool(frame))
     branch_match = any_branch if floating else is_branch
@@ -68,6 +68,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     parameters = {reg: name.replace("in->", f"{context}base.registers.")
                   for reg, name in REGISTERS.items() if reg}
     parameters.update({reg: f"{context}saved[{reg - 16}]" for reg in saved})
+    if extended:
+        parameters.update({reg: f"{context}extra[{reg - 8}]" for reg in range(8, 12)})
     parameters[31] = f"{context}base.ra"
     names = {reg: f"gpr[{reg}]" for reg in range(1, 32)}
     names.update({0: "0u", 29: "sp"})
@@ -231,10 +233,12 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             link = f"0x{address + 4 * (pc + 2):08x}u"
             statements.append(f"gpr[31] = {link};")
             available.add(31)
-            if not instruction(pc + 1, available, statements) or not {4, 5, 6, 7} <= available:
+            argument_registers = range(4, 12 if extended else 8)
+            if not instruction(pc + 1, available, statements) or not set(argument_registers) <= available:
                 return None
+            arguments = ", ".join(names[reg] for reg in argument_registers)
             statements.extend([
-                f"const uint32_t arguments_{pc}[4] = {{ gpr[4], gpr[5], gpr[6], gpr[7] }};",
+                f"const uint32_t arguments_{pc}[{len(argument_registers)}] = {{ {arguments} }};",
                 f"mhx_call_registers returned_{pc};",
             ])
             callback = f"environment->call(memory->context, {target}, {link}, sp, arguments_{pc}, "
