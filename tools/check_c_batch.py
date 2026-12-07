@@ -397,6 +397,21 @@ def extra_call_fixtures(seeds):
                     yield inputs, 0x210000, 0x08402588, 1, (seed, bit, high), (), True
 
 
+def joined_immediates(words):
+    """Include full-width constants materialized by adjacent LUI and ADDIU or ORI."""
+    for upper, lower in zip(words, words[1:]):
+        opcode = lower >> 26
+        register = upper >> 16 & 31
+        if upper >> 26 != 15 or not register or opcode not in (9, 13):
+            continue
+        if register != lower >> 21 & 31 or register != lower >> 16 & 31:
+            continue
+        high, low = (upper & 65535) << 16, lower & 65535
+        if opcode == 9 and low & 32768:
+            low -= 65536
+        yield (high + low) & MASK32
+
+
 def check_direct_calls(library, direct_calls):
     callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
@@ -454,6 +469,17 @@ def check_direct_calls(library, direct_calls):
                 cases.extend(((0x11223344, 0x1800, i, 0x2100, pointer), 0x210000,
                               0x08402588, pointer, pointer, (), True)
                              for i in (0, 1, 4, pointer))
+        if branches:
+            for value in dict.fromkeys(joined_immediates(call_instruction_profile(body)[0])):
+                cases.extend(((0x11223344, value, arg, 0x2100, 0x3800), 0x210000,
+                              0x08402588, result, arg, (), True)
+                             for arg in (0, 1, value) for result in (0, 1))
+            for ordinal in range(min(len(evidence), 8)):
+                for returned in (0, 1, MASK32):
+                    base = (returned - ordinal * 0x01000001) & MASK32
+                    cases.extend((inputs, 0x210000, 0x08402588, base, fill, (), True)
+                                 for inputs, _, _, _ in fixtures
+                                 for fill in (0, 1, *INDIRECT_WITNESSES[:2]))
         for inputs, sp, ra, result, seed, fields, supplemental in cases:
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
             decisions = set()
@@ -1128,6 +1154,12 @@ def check_cop1_calls(library, bodies):
         if any("target_register" in site for site in evidence):
             fixtures.extend((0x16273849, 0x1800, value, 0x2100, pointer)
                             for pointer in INDIRECT_WITNESSES for value in (0, 1, 4, pointer))
+        indirect_stop = len(fixtures)
+        overrides = [(ordinal, returned) for ordinal in range(min(len(evidence), 8))
+                     for returned in (0, 1, MASK32)] if branches else []
+        fixtures.extend((0x16273849, 0x1800, i % 4, 0x2100, 0x3800) for i in range(len(overrides)))
+        fixtures.extend((0x16273849, value, arg, 0x2100, 0x3800)
+                        for value in dict.fromkeys(joined_immediates(words)) for arg in (0, 1, value))
         immediates = {word & 65535 for word in words if word >> 26 in (9, 10, 11, 12, 13, 14)}
         small_constants = tuple(sorted(immediates | {0, 1, 2, 4, 8, 0x10, 0x80, 0xFF, 0xFFFF}))
         integer_fields = (*gpr_pool, *small_constants,
@@ -1135,7 +1167,10 @@ def check_cop1_calls(library, bodies):
         sp, ra = 0x210000, 0x08402588
 
         for i, incoming in enumerate(fixtures):
-            pointer = INDIRECT_WITNESSES[(i - indirect_start) // 4] if i >= indirect_start else None
+            pointer = (INDIRECT_WITNESSES[(i - indirect_start) // 4]
+                       if indirect_start <= i < indirect_stop else None)
+            override_at, override_value = (overrides[i - indirect_stop]
+                                           if indirect_stop <= i < indirect_stop + len(overrides) else (-1, 0))
             saved = tuple((incoming[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
             alternate = i >= baseline_count
             available_float = alternate_pool if alternate else pool
@@ -1175,10 +1210,11 @@ def check_cop1_calls(library, bodies):
                 def call(target, link, stack, args, floating, condition):
                     nonlocal ordinal
                     events.append(("call", target, link, stack, tuple(args), tuple(floating), condition))
-                    write(0x41000000 + (target & 65535), 4, result)
+                    value = override_value if ordinal == override_at else result
+                    write(0x41000000 + (target & 65535), 4, value)
                     integer = {reg: gpr_pool[(i + k + ordinal) % len(gpr_pool)]
                                for k, reg in enumerate(volatile)}
-                    integer[2] = result
+                    integer[2] = value
                     fp_seed = i // 7 if alternate else i
                     floats = tuple(available_float[(fp_seed + lane + ordinal) % len(available_float)]
                                    for lane in range(20))
