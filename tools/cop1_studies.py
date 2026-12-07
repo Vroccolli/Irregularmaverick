@@ -77,12 +77,12 @@ def select_branch(word, values):
     return f"{values[FP_CONDITION]} {condition} 0u", immediate_signed(immediate), rt >= 2
 
 
-def fp_expression(word, values):
+def fp_expression(word, values, saved=()):
     _, fmt, ft, fs, _ = decode(word)
     fd, function = word >> 6 & 31, word & 63
     raw_source, raw_target = values[32 + fs], values[32 + ft]
     source, target = f"mhx_float32({raw_source})", f"mhx_float32({raw_target})"
-    if fmt == 0 and word & 0x7FF == 0 and ft in (0, *range(2, 16), 24, 25):
+    if fmt == 0 and word & 0x7FF == 0 and (ft in (*range(16), 24, 25) or ft in saved):
         return ft, raw_source
     if fmt == 4 and word & 0x7FF == 0 and ft in values:
         return 32 + fs, values[ft]
@@ -137,7 +137,7 @@ def translate_cop1(words, values, saved=()):
                 continue
             destination, expr = 32 + register, f"memory->read(memory->context, {address}, 4u)"
         else:
-            operation = fp_expression(word, values)
+            operation = fp_expression(word, values, saved)
             if not operation:
                 return None
             destination, expr = operation

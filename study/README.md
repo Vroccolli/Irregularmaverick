@@ -55,6 +55,11 @@ game. Download the HTML and open it locally to inspect and filter the map.
   multiple paths share the same continuation. The translator checks that
   every modeled register read has a value on all incoming paths and emits
   each delay slot at the branch or call that controls it.
+- **Assembler temporaries and integer arithmetic.** The checker tracks
+  the assembler temporary register and the HI and LO results of
+  signed and unsigned multiply and divide. Integer division fixtures use
+  nonzero divisors and signed quotients in range.
+  [MIPS32 instruction set manual](https://pages.hmc.edu/harris/class/e155/11/MIPS32InstructionSet.pdf)
 - **Multiple returns.** A routine can return through more than one
   epilogue. Each epilogue must restore the same saved registers from the
   same stack slots. The comparison checks the memory reads in the order
@@ -147,7 +152,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 96 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 97 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

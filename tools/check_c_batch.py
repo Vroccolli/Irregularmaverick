@@ -139,6 +139,35 @@ READ = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctype
 MASK32 = 0xFFFFFFFF
 
 
+class OutsideDivisionProfile(ValueError):
+    """The original fixture has a zero divisor or signed quotient overflow."""
+
+
+def original_hilo(function, word, registers, left, right, signed_left, signed_right):
+    destination = word >> 11 & 31
+    if function in (16, 18):
+        if destination:
+            registers[destination] = registers[32 if function == 16 else 33]
+        return
+    if function in (17, 19):
+        registers[32 if function == 17 else 33] = left
+        return
+    if function in (24, 25):
+        product = signed_left * signed_right if function == 24 else left * right
+        registers[32], registers[33] = (product >> 32) & MASK32, product & MASK32
+        return
+    if not right or (function == 26 and signed_left == -(1 << 31) and signed_right == -1):
+        raise OutsideDivisionProfile()
+    if function == 26:
+        quotient = abs(signed_left) // abs(signed_right)
+        if (signed_left < 0) != (signed_right < 0):
+            quotient = -quotient
+        remainder = signed_left - quotient * signed_right
+    else:
+        quotient, remainder = divmod(left, right)
+    registers[32], registers[33] = remainder & MASK32, quotient & MASK32
+
+
 def execute_integer(word, registers, read, write):
     if word == 0:
         return
@@ -174,6 +203,10 @@ def execute_integer(word, registers, read, write):
         shift = word >> 6 & 31
         signed_left = left if left < 0x80000000 else left - 0x100000000
         signed_right = right if right < 0x80000000 else right - 0x100000000
+        function = word & 63
+        if function in (16, 17, 18, 19, 24, 25, 26, 27):
+            original_hilo(function, word, registers, left, right, signed_left, signed_right)
+            return
         value = {33: left + right, 35: left - right, 36: left & right,
                  37: left | right, 38: left ^ right, 39: ~(left | right),
                  0: right << shift, 2: right >> shift, 3: signed_right >> shift,
@@ -181,7 +214,7 @@ def execute_integer(word, registers, read, write):
                  7: signed_right >> (left & 31),
                  10: left if right == 0 else registers[rd],
                  11: left if right != 0 else registers[rd],
-                 42: signed_left < signed_right, 43: left < right}[word & 63]
+                 42: signed_left < signed_right, 43: left < right}[function]
     else:
         raise ValueError(f"Unknown original leaf instruction {word:08x}")
     if destination:
@@ -219,7 +252,7 @@ def branch_step(instructions, pc, registers, read, write, decisions, *, execute=
 
 def original_leaf(body, inputs, read, write, decisions):
     instructions = [word for word, in struct.iter_unpack("<I", body)]
-    registers = [0] * 32
+    registers = [0] * 34
     registers[2], registers[4:8] = inputs[0], inputs[1:]
 
     pc = 0
@@ -265,7 +298,7 @@ def call_instruction_profile(body):
 
 def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call, floating=None):
     instructions, loop_targets = call_instruction_profile(body)
-    registers = [0] * 32
+    registers = [0] * 34
     registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
     registers[16:24] = saved
     fpr, condition = (list(floating[0]), floating[1]) if floating is not None else (None, None)
@@ -309,6 +342,7 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
                 fpr[:20] = returned_float
             # The host hook returns v0. Other caller-saved registers are outside this contract.
             registers[31] = 0xBAD0101F
+            registers[32:34] = (0xBAD01020, 0xBAD01021)
             if isinstance(result, dict):
                 for volatile, value in result.items():
                     registers[volatile] = value
@@ -545,7 +579,7 @@ def check_direct_calls(library, direct_calls):
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
                                                 *hooks(expected_events))
-            except (OutsideIndirectProfile, OutsideLoopProfile):
+            except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile):
                 continue
             if field is None:
                 field_fixtures.observe(index, decisions, seen_branches)
@@ -978,7 +1012,7 @@ def cop1_branch_step(instructions, pc, registers, read, write, decisions, condit
 
 def original_cop1(body, incoming, fprs, condition, read, write, decisions):
     instructions = [word for word, in struct.iter_unpack("<I", body)]
-    registers = [0] * 32
+    registers = [0] * 34
     registers[2], registers[4:8] = incoming[0], incoming[1:]
     floating = list(fprs)
 
@@ -1269,7 +1303,7 @@ def check_cop1_calls(library, bodies):
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
                                                 *hooks(expected_events), floating=(fprs, initial_condition))
-            except (OutsideCop1Profile, OutsideIndirectProfile, OutsideLoopProfile):
+            except (OutsideCop1Profile, OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile):
                 continue
             if field is None:
                 field_fixtures.observe(i, decisions, seen_branches)

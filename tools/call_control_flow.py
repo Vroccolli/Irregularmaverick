@@ -2,6 +2,7 @@
 
 from functools import cache
 from cop1_studies import FP_CONDITION, any_branch, select_branch, translate_cop1
+from hilo_studies import HI, LO, has_hilo, hilo_operation
 from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, translate_run
 
 
@@ -79,6 +80,9 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         "};",
     ]
     initial = {0, 29, *parameters}
+    if any(map(has_hilo, words)):
+        names.update({HI: "hi", LO: "lo"})
+        statements.extend(["uint32_t hi = 0u, lo = 0u;", "(void)hi;", "(void)lo;"])
     if floating:
         names.update({32 + reg: f"fpr[{reg}]" for reg in range(32)})
         names[FP_CONDITION] = "condition"
@@ -94,6 +98,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
 
     def operation(pc, available):
         values = {reg: names[reg] for reg in available}
+        if has_hilo(words[pc]):
+            return hilo_operation(words[pc], pc, values, saved)
         run = translate([(pc + 1, words[pc])], values, saved)
         if not run:
             return None
@@ -120,7 +126,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         if pc in epilogues:
             return ()
         if pc in calls:
-            return ((pc + 2, (available | writes(pc + 1) | volatile.keys()) - {31}),)
+            return ((pc + 2, (available | writes(pc + 1) | volatile.keys()) - {31, HI, LO}),)
         if pc in branches:
             fixed, likely = branch_profile(pc)
             after_slot = available | writes(pc + 1)
