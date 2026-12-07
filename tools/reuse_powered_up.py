@@ -182,7 +182,8 @@ def covered_call_candidates(wrappers, count):
         if len(selected) == count:
             break
         address, _, _, sites, context, projected, _, floating = candidate
-        if floating or any(is_branch(word) for word, in struct.iter_unpack("<I", projected)):
+        if (floating or any("target_register" in site for site in sites)
+                or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
             try:
                 check = check_cop1_calls if floating else check_direct_calls
                 _, gaps = check(
@@ -240,7 +241,7 @@ def main():
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
     print(f"{len(cop1)} scalar COP1 leaf reconstructions available")
-    print(f"{len(wrappers)} fixed-frame direct-call reconstructions available")
+    print(f"{len(wrappers)} fixed-frame call reconstructions available")
     if not args.apply:
         return
     new_count = max(0, BATCH_SIZE - len(remaining))

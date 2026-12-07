@@ -28,19 +28,24 @@ def original_at(elf, address, size, calls=None, data_relocations=()):
         if moves:
             raise ValueError(f"{address} has a relocation")
     else:
-        expected = [(call["word"] * 4, 4) for call in calls or ()]
+        expected = [(call["word"] * 4, 4) for call in calls or () if "target_register" not in call]
         for pair in data_relocations:
             target = pair["target_segment"] << 16
             expected.extend(((pair["hi_word"] * 4, target | 5), (pair["lo_word"] * 4, target | 6)))
-        if not expected or sorted(moves) != sorted(set(expected)):
+        if sorted(moves) != sorted(set(expected)):
             raise ValueError(f"{address} does not have the recorded relocations")
         for call in calls or ():
             word = call["word"]
-            if call["type"] != 4 or not 0 <= word < size // 4 - 1:
+            if not 0 <= word < size // 4 - 1:
                 raise ValueError(f"{address} has invalid call evidence")
             opcode, = struct.unpack_from("<I", original, word * 4)
+            if "target_register" in call:
+                register = opcode >> 21 & 31
+                if opcode >> 26 != 0 or opcode & 0x1FFFFF != 0xF809 or register != call["target_register"]:
+                    raise ValueError(f"{address} does not have the recorded register call")
+                continue
             target = BASE + (opcode << 2 & 0x0FFFFFFF)
-            if opcode >> 26 != 3 or target != int(call["target"], 16):
+            if call["type"] != 4 or opcode >> 26 != 3 or target != int(call["target"], 16):
                 raise ValueError(f"{address} does not call the recorded target")
     return original
 
@@ -103,7 +108,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
                 if row["kind"] != "new":
                     raise ValueError(f"Direct-call evidence is only supported for new C at {address}")
                 for site in calls:
-                    import_stub = index.get(site["target"], {}).get("psp_import_stub") == "true"
+                    import_stub = index.get(site.get("target"), {}).get("psp_import_stub") == "true"
                     if site.get("psp_import_stub", False) != import_stub:
                         raise ValueError(f"Call target import classification differs at {address}")
                 catalog = cop1_calls if row.get("cop1_call_context") else direct_calls
@@ -228,6 +233,10 @@ def original_leaf(body, inputs, read, write, decisions):
     raise ValueError("Original leaf exited without an owned return")
 
 
+class OutsideIndirectProfile(ValueError):
+    """The fixture supplied a null or unaligned jump target."""
+
+
 def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call, floating=None):
     instructions = [word for word, in struct.iter_unpack("<I", body)]
     registers = [0] * 32
@@ -251,9 +260,15 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             if target != ra or registers[29] != sp or tuple(registers[16:24]) != saved:
                 raise ValueError(f"{address:08x} did not restore the incoming call frame")
             return (registers[2], tuple(fpr), condition) if fpr is not None else registers[2]
-        if instruction >> 26 == 3:
+        indirect = instruction >> 26 == 0 and instruction & 0x1FFFFF == 0xF809
+        if instruction >> 26 == 3 or indirect:
+            if indirect:
+                target = registers[instruction >> 21 & 31]
+                if not target or target & 3:
+                    raise OutsideIndirectProfile()
+            else:
+                target = BASE + (instruction & 0x03FFFFFF) * 4
             registers[31] = address + pc * 4 + 8
-            target = BASE + (instruction & 0x03FFFFFF) * 4
             run(instructions[pc + 1], registers, read, write)
             arguments = (target, registers[31], registers[29], registers[4:8])
             if fpr is None:
@@ -293,6 +308,42 @@ DIRECT_BRANCH_CASES = {
     "mhx_088bf59c": ((1, ((38, 1, 0), (219, 1, 1))),),
     "mhx_08943314": ((1, ((124, 1, 1), (38, 1, 0))),),
 }
+
+INDIRECT_WITNESSES = (0x08804000, 0x08804020, 0x08804040, 0x08804060)
+
+
+class CallCoverage:
+    def __init__(self, address, records):
+        self.address = address
+        self.sites = {
+            address + 4 * (site["word"] + 2): int(site["target"], 16) if "target" in site else None
+            for site in records
+        }
+        self.targets = {link: set() for link in self.sites}
+        self.indirect = any(target is None for target in self.sites.values())
+
+    def observe(self, events):
+        sites = [(event[1], event[2]) for event in events if event[0] == "call"]
+        links = [link for _, link in sites]
+        reached = set(links)
+        if links != [link for link in self.sites if link in reached]:
+            raise ValueError(f"Original call order or site differs at {self.address:08x}")
+        extra = False
+        for target, link in sites:
+            expected = self.sites[link]
+            if expected is not None and target != expected:
+                raise ValueError(f"Original direct target differs at {self.address:08x}")
+            seen = self.targets[link]
+            extra |= target not in seen and len(seen) < (2 if expected is None else 1)
+            seen.add(target)
+        return extra
+
+    def missing(self):
+        return [
+            f"call at +0x{link - self.address - 8:x} has {len(self.targets[link])} "
+            f"of {2 if target is None else 1} needed target witnesses"
+            for link, target in self.sites.items() if len(self.targets[link]) < (2 if target is None else 1)
+        ]
 
 
 def extra_call_fixtures(seeds):
@@ -353,16 +404,21 @@ def check_direct_calls(library, direct_calls):
         branches, seeds = branch_fixture_values(body)
         directions = required_branch_directions(body, branches)
         seen_branches = set()
-        seen_sites = set()
-        expected_sites = [(int(site["target"], 16), address + 4 * (site["word"] + 2)) for site in evidence]
+        call_coverage = CallCoverage(address, evidence)
+        tested = 0
         cases = [(*fixture, None, (), False) for fixture in fixtures]
         cases.extend((fixtures[0][0], 0x210000, 0x08402588, result, None, fields, False)
                      for result, fields in DIRECT_BRANCH_CASES.get(symbol, ()))
         cases.extend((inputs, 0x210000, 0x08402588, seed, seed, (), False) for inputs, seed, _ in seeds)
         cases.extend(extra_call_fixtures(seeds))
+        if call_coverage.indirect:
+            for pointer in INDIRECT_WITNESSES:
+                cases.extend(((0x11223344, 0x1800, i, 0x2100, pointer), 0x210000,
+                              0x08402588, pointer, pointer, (), True)
+                             for i in (0, 1, 4, pointer))
         for inputs, sp, ra, result, seed, fields, supplemental in cases:
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
-            seen_before = set(seen_branches)
+            decisions = set()
 
             def hooks(events):
                 memory = {
@@ -408,15 +464,14 @@ def check_direct_calls(library, direct_calls):
                 return read, write, call
 
             expected_events = []
-            expected = original_fixed_frame(address, body, inputs, sp, ra, saved, seen_branches,
-                                            *hooks(expected_events))
-            actual_sites = [event[1:3] for event in expected_events if event[0] == "call"]
-            used_sites = set(actual_sites)
-            if actual_sites != [site for site in expected_sites if site in used_sites]:
-                raise ValueError(f"Original call event does not match the recorded target/link for {symbol}")
-            has_new_coverage = bool(used_sites - seen_sites or seen_branches - seen_before)
-            seen_sites.update(used_sites)
-            if supplemental and not has_new_coverage:
+            try:
+                expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
+                                                *hooks(expected_events))
+            except OutsideIndirectProfile:
+                continue
+            new_call_witness = call_coverage.observe(expected_events)
+            has_new_coverage = new_call_witness or bool(decisions - seen_branches)
+            if supplemental and not has_new_coverage and tested >= 5:
                 continue
             if library is not None:
                 actual_events = []
@@ -440,16 +495,18 @@ def check_direct_calls(library, direct_calls):
                 if returned != expected or actual_events != expected_events:
                     raise ValueError(f"Direct-call behavior diverged for {symbol}, inputs {inputs}")
             comparisons += 1
-            if seed is not None and directions <= seen_branches and set(expected_sites) == seen_sites:
+            tested += 1
+            seen_branches.update(decisions)
+            if seed is not None and tested >= 5 and directions <= seen_branches and not call_coverage.missing():
                 break
-        missing_sites = set(expected_sites) - seen_sites
+        missing_sites = call_coverage.missing()
         missing_branches = directions - seen_branches
-        if missing_sites or missing_branches:
+        if tested < 5 or missing_sites or missing_branches:
             coverage[symbol] = [
+                *([f"only {tested} admissible complete fixtures"] if tested < 5 else []),
                 *(f"{pc * 4:02x}:{'taken' if taken else 'fallthrough'}"
                   for pc, taken in sorted(missing_branches)),
-                *(f"call at +0x{link - address - 8:x} to 0x{target:08x}"
-                  for target, link in sorted(missing_sites)),
+                *missing_sites,
             ]
     return comparisons, coverage
 
@@ -1012,8 +1069,8 @@ def check_cop1_calls(library, bodies):
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
         required = required_branch_directions(body, branches)
-        expected_sites = [(int(site["target"], 16), address + 4 * (site["word"] + 2)) for site in evidence]
-        seen_branches, seen_sites = set(), set()
+        call_coverage = CallCoverage(address, evidence)
+        seen_branches = set()
         if library is not None:
             function = getattr(library, symbol)
             function.argtypes = [ctypes.POINTER(Environment), ctypes.POINTER(Inputs)]
@@ -1028,6 +1085,10 @@ def check_cop1_calls(library, bodies):
         if branches:
             fixtures.extend((0x16273849, 0x1800, 0x2600 if i & 1 else i % 256, 0x2100, 0x3800)
                             for i in range(768))
+        indirect_start = len(fixtures)
+        if any("target_register" in site for site in evidence):
+            fixtures.extend((0x16273849, 0x1800, value, 0x2100, pointer)
+                            for pointer in INDIRECT_WITNESSES for value in (0, 1, 4, pointer))
         immediates = {word & 65535 for word in words if word >> 26 in (9, 10, 11, 12, 13, 14)}
         small_constants = tuple(sorted(immediates | {0, 1, 2, 4, 8, 0x10, 0x80, 0xFF, 0xFFFF}))
         integer_fields = (*gpr_pool, *small_constants,
@@ -1035,12 +1096,13 @@ def check_cop1_calls(library, bodies):
         sp, ra = 0x210000, 0x08402588
 
         for i, incoming in enumerate(fixtures):
+            pointer = INDIRECT_WITNESSES[(i - indirect_start) // 4] if i >= indirect_start else None
             saved = tuple((incoming[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
             alternate = i >= baseline_count
             available_float = alternate_pool if alternate else pool
             fprs = tuple(available_float[(i + lane * 3) % len(available_float)] for lane in range(32))
             initial_condition = i & 1
-            result = gpr_pool[(i // 5 if alternate else i) % len(gpr_pool)]
+            result = pointer if pointer is not None else gpr_pool[(i // 5 if alternate else i) % len(gpr_pool)]
             decisions = set()
 
             def hooks(events):
@@ -1048,6 +1110,8 @@ def check_cop1_calls(library, bodies):
                 ordinal = 0
 
                 def initial_byte(at):
+                    if pointer is not None:
+                        return (pointer >> (8 * (at & 3))) & 255
                     word = pool[i % len(pool)]
                     if i >= len(gpr_pool):
                         key = (((at & ~3) ^ i * 0x9E3779B1) * 0x7FEB352D) & MASK32
@@ -1088,13 +1152,9 @@ def check_cop1_calls(library, bodies):
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
                                                 *hooks(expected_events), floating=(fprs, initial_condition))
-            except OutsideCop1Profile:
+            except (OutsideCop1Profile, OutsideIndirectProfile):
                 continue
-            actual_sites = [event[1:3] for event in expected_events if event[0] == "call"]
-            used_sites = set(actual_sites)
-            if actual_sites != [site for site in expected_sites if site in used_sites]:
-                raise ValueError(f"Original COP1 call sequence differs from the records for {symbol}")
-            has_new_coverage = bool(used_sites - seen_sites or decisions - seen_branches)
+            has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
             if tested >= 5 and not has_new_coverage:
                 continue
             if library is not None:
@@ -1117,14 +1177,13 @@ def check_cop1_calls(library, bodies):
                 result_word = function(ctypes.byref(environment), ctypes.byref(state))
                 if (result_word, tuple(state.floating.fpr), state.floating.condition) != expected or actual_events != expected_events:
                     raise ValueError(f"COP1 call behavior diverged for {symbol}, fixture {i}")
-            seen_sites.update(used_sites)
             seen_branches.update(decisions)
             tested += 1
-            if tested >= 5 and required <= seen_branches and set(expected_sites) == seen_sites:
+            if tested >= 5 and required <= seen_branches and not call_coverage.missing():
                 break
-        if tested < 5 or required - seen_branches or set(expected_sites) - seen_sites:
+        if tested < 5 or required - seen_branches or call_coverage.missing():
             coverage[symbol] = {"cases": tested, "branches": sorted(required - seen_branches),
-                                "calls": sorted(set(expected_sites) - seen_sites)}
+                                "calls": call_coverage.missing()}
         comparisons += tested
     return comparisons, coverage
 
@@ -1174,6 +1233,8 @@ def main():
         raise ValueError(f"Missing COP1 call comparisons: {fp_call_gaps}")
     if args.record:
         version = subprocess.check_output([args.cc, "--version"], text=True).splitlines()[0]
+        indirect_counts = [sum("target_register" in site for site in evidence)
+                           for _, _, evidence, _ in (*direct_calls.values(), *cop1_calls.values())]
         result = {
             "through_batch": args.through,
             "functions_linked": count,
@@ -1189,6 +1250,8 @@ def main():
             "cop1_behavior_cases": fp_cases,
             "cop1_call_functions_compared": len(cop1_calls),
             "cop1_call_behavior_cases": fp_call_cases,
+            "indirect_call_functions_compared": sum(count > 0 for count in indirect_counts),
+            "indirect_call_sites_verified": sum(indirect_counts),
             "data_relocation_pairs_verified": data_pairs,
             "compiler": version,
             "batch_sha256": {

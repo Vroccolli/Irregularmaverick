@@ -95,6 +95,14 @@ STACK_LOADS = {32: 1, 33: 2, 35: 4, 36: 1, 37: 2, 49: 4}
 STACK_STORES = {40: 1, 41: 2, 43: 4, 57: 4}
 
 
+def is_indirect_call(word):
+    return word & 0xFC1FFFFF == 0x0000F809
+
+
+def is_link_call(word):
+    return word >> 26 == 3 or is_indirect_call(word)
+
+
 def valid_stack_access(word, frame, saved_slots):
     opcode, base = word >> 26, word >> 21 & 31
     width = STACK_LOADS.get(opcode) or STACK_STORES.get(opcode)
@@ -137,7 +145,7 @@ def decode_context(body):
         reg, slot = word >> 16 & 31, word & 65535
         if word >> 26 == 43 and word >> 21 & 31 == 29 and slots.get(reg) == slot:
             saves[pc] = (reg, slot)
-    calls = [pc for pc, word in enumerate(words[:restore_start]) if word >> 26 == 3]
+    calls = [pc for pc, word in enumerate(words[:restore_start]) if is_link_call(word)]
     if (len(saves) != len(slots) or dict(saves.values()) != slots or not 1 <= len(calls) <= 8
             or max(saves) >= calls[0] or calls[-1] + 1 >= restore_start
             or any(next_call - call < 2 for call, next_call in zip(calls, calls[1:]))):
@@ -217,7 +225,8 @@ def translate_conditional_context(decoded, address, floating=False):
     branch_decode = cop1_select if floating else branch_condition
     translate = translate_cop1 if floating else translate_run
     branches = [pc for pc in range(1, restore_start) if branch_match(words[pc])]
-    if len(branches) > 6 or (branches and max(saves) >= branches[0]) or (not branches and not floating):
+    indirect = any(is_indirect_call(words[pc]) for pc in calls)
+    if len(branches) > 6 or (branches and max(saves) >= branches[0]) or (not branches and not floating and not indirect):
         return None
     slots = {slot for _, slot in restores}
     controls = sorted((*saves, *calls, *branches, restore_start))
@@ -278,6 +287,15 @@ def translate_conditional_context(decoded, address, floating=False):
                 continue
             if pc in calls:
                 link = f"0x{address + 4 * (pc + 2):08x}u"
+                if is_indirect_call(words[pc]):
+                    register = words[pc] >> 21 & 31
+                    if register not in values:
+                        return None
+                    target = f"target_{pc}"
+                    # The target is read before the link write and the delay slot.
+                    statements.append(f"uint32_t {target} = {values[register]};")
+                else:
+                    target = f"0x{relocated_target(words[pc]):08x}u"
                 values[31] = link
                 if not append([(pc + 2, words[pc + 1])]) or any(r not in values for r in range(4, 8)):
                     return None
@@ -286,7 +304,7 @@ def translate_conditional_context(decoded, address, floating=False):
                     f"const uint32_t arguments_{pc}[4] = {{ {args} }};",
                     f"mhx_call_registers returned_{pc};",
                 ])
-                head = f"environment->call(memory->context, 0x{relocated_target(words[pc]):08x}u, "
+                head = f"environment->call(memory->context, {target}, "
                 if floating:
                     fp_args = ["        " + ", ".join(values[32 + reg] for reg in range(start, start + 4)) + ","
                                for start in range(0, 32, 4)]
@@ -445,9 +463,15 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
         context = decode_context(body)
         if not classic and not context:
             continue
+        indirect = any(is_indirect_call(word) for word, in struct.iter_unpack("<I", body))
+        if indirect:
+            if not context:
+                continue
+            classic = None
         decoded = classic or context
         words, calls = decoded[0], decoded[-1]
-        targets = [relocated_target(words[call]) for call in calls]
+        direct = [call for call in calls if not is_indirect_call(words[call])]
+        targets = [relocated_target(words[call]) for call in direct]
         if not all(BASE + text_start <= target < BASE + text_start + len(text) or target in imports
                    for target in targets):
             continue
@@ -456,7 +480,7 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                 continue
             covered = [(i, moves[address - BASE + 4 * i]) for i in range(len(words))
                        if address - BASE + 4 * i in moves]
-            expected_calls = [(call, 4) for call in calls]
+            expected_calls = [(call, 4) for call in direct]
             if [entry for entry in covered if entry[1] & 255 == 4] != expected_calls:
                 continue
             projected_body, data_relocations = body, []
@@ -466,17 +490,21 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                 if projection is None:
                     continue
                 projected_body, data_relocations = projection
-                current_classic = decode_frame(projected_body)
+                current_classic = decode_frame(projected_body) if not indirect else None
                 current_context = decode_context(projected_body)
             floating = any(map(has_cop1, words))
             statements = reconstruct_call(current_classic, address) if current_classic and not floating else None
             expanded = statements is None
             if expanded and current_context:
-                if not floating:
+                if not floating and not indirect:
                     statements = translate_context(current_context, address)
                 statements = statements or translate_conditional_context(current_context, address, floating)
             if statements:
-                metadata = [{"word": call, "type": 4, "target": f"{target:08x}",
-                             **({"psp_import_stub": True} if target in imports else {})}
-                            for call, target in zip(calls, targets)]
+                direct_targets = dict(zip(direct, targets))
+                metadata = [
+                    {"word": call, "type": 4, "target": f"{direct_targets[call]:08x}",
+                     **({"psp_import_stub": True} if direct_targets[call] in imports else {})}
+                    if call in direct_targets else {"word": call, "target_register": words[call] >> 21 & 31}
+                    for call in calls
+                ]
                 yield f"{address:08x}", body, statements, metadata, expanded, projected_body, data_relocations, floating
