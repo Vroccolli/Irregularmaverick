@@ -120,7 +120,7 @@ def valid_stack_access(word, frame, saved_slots):
 
 def decode_context(body):
     words = tuple(word for word, in struct.iter_unpack("<I", body))
-    if not 7 <= len(words) <= 128 or words[-2] != 0x03E00008:
+    if not 7 <= len(words) <= 192 or words[-2] != 0x03E00008:
         return None
     if words[0] >> 16 != 0x27BD or words[-1] >> 16 != 0x27BD:
         return None
@@ -146,7 +146,7 @@ def decode_context(body):
         if word >> 26 == 43 and word >> 21 & 31 == 29 and slots.get(reg) == slot:
             saves[pc] = (reg, slot)
     calls = [pc for pc, word in enumerate(words[:restore_start]) if is_link_call(word)]
-    if (len(saves) != len(slots) or dict(saves.values()) != slots or not 1 <= len(calls) <= 8
+    if (len(saves) != len(slots) or dict(saves.values()) != slots or not 1 <= len(calls) <= 12
             or max(saves) >= calls[0] or calls[-1] + 1 >= restore_start
             or any(next_call - call < 2 for call, next_call in zip(calls, calls[1:]))):
         return None
@@ -226,7 +226,7 @@ def translate_conditional_context(decoded, address, floating=False):
     translate = translate_cop1 if floating else translate_run
     branches = [pc for pc in range(1, restore_start) if branch_match(words[pc])]
     indirect = any(is_indirect_call(words[pc]) for pc in calls)
-    if len(branches) > 6 or (branches and max(saves) >= branches[0]) or (not branches and not floating and not indirect):
+    if len(branches) > 10 or (branches and max(saves) >= branches[0]) or (not branches and not floating and not indirect):
         return None
     slots = {slot for _, slot in restores}
     controls = sorted((*saves, *calls, *branches, restore_start))
@@ -347,7 +347,7 @@ def translate_conditional_context(decoded, address, floating=False):
         return statements
 
     body = path(1, incoming.copy())
-    if not body or len(body) > 560:
+    if not body or len(body) > 1000:
         return None
     return (
         "const mhx_memory *memory = &environment->memory;",
