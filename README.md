@@ -1,6 +1,7 @@
-# Mega Man Maverick Hunter X function study
+# Irregularmaverick
 
-Static function inventory of the USA PSP disc (ULUS-10068).
+Static function inventory and engine research for Mega Man Maverick Hunter X
+on the USA PSP disc (ULUS-10068).
 
 The [Powered Up comparison](comparison/README.md) maps 1,087 matching
 function bodies between the two retail games after masking relocation operands.
