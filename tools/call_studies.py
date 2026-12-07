@@ -3,6 +3,9 @@
 import struct
 
 from compare_builds import BASE
+from cop1_studies import (
+    FP_CONDITION, any_branch as cop1_branch, has_cop1, select_branch as cop1_select, translate_cop1,
+)
 from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, keep_used, translate_run
 
 
@@ -56,9 +59,40 @@ typedef struct {
 #endif
 """
 
+COP1_CALL_HEADER = """#ifndef MHX_COP1_CALL_H
+#define MHX_COP1_CALL_H
+
+#include "call_context.h"
+#include "cop1.h"
+
+typedef struct {
+    uint32_t fpr[32];
+    uint32_t condition;
+} mhx_floating_registers;
+
+typedef struct {
+    uint32_t fpr[20];
+    uint32_t condition;
+} mhx_floating_return;
+
+typedef struct {
+    mhx_memory memory;
+    void (*call)(void *context, uint32_t target, uint32_t link, uint32_t sp,
+                 const uint32_t arguments[4], const mhx_floating_registers *floating_in,
+                 mhx_call_registers *returned, mhx_floating_return *floating_out);
+} mhx_cop1_call_environment;
+
+typedef struct {
+    mhx_context_inputs base;
+    mhx_floating_registers floating;
+} mhx_cop1_call_inputs;
+
+#endif
+"""
+
 SAVED_REGISTERS = {*range(16, 24), 31}
-STACK_LOADS = {32: 1, 33: 2, 35: 4, 36: 1, 37: 2}
-STACK_STORES = {40: 1, 41: 2, 43: 4}
+STACK_LOADS = {32: 1, 33: 2, 35: 4, 36: 1, 37: 2, 49: 4}
+STACK_STORES = {40: 1, 41: 2, 43: 4, 57: 4}
 
 
 def valid_stack_access(word, frame, saved_slots):
@@ -177,10 +211,13 @@ def constant_branch(word):
     return None
 
 
-def translate_conditional_context(decoded, address):
+def translate_conditional_context(decoded, address, floating=False):
     words, frame, saves, restores, restore_start, calls = decoded
-    branches = [pc for pc in range(1, restore_start) if is_branch(words[pc])]
-    if not 1 <= len(branches) <= 6 or max(saves) >= branches[0]:
+    branch_match = cop1_branch if floating else is_branch
+    branch_decode = cop1_select if floating else branch_condition
+    translate = translate_cop1 if floating else translate_run
+    branches = [pc for pc in range(1, restore_start) if branch_match(words[pc])]
+    if len(branches) > 6 or (branches and max(saves) >= branches[0]) or (not branches and not floating):
         return None
     slots = {slot for _, slot in restores}
     controls = sorted((*saves, *calls, *branches, restore_start))
@@ -195,17 +232,21 @@ def translate_conditional_context(decoded, address):
            for pc, word in enumerate(words[1:restore_start], 1)):
         return None
 
-    saved = {reg: f"in->saved[{reg - 16}]" for reg, _ in restores if reg != 31}
-    incoming = {reg: value.replace("in->", "in->base.registers.") for reg, value in REGISTERS.items()}
+    context = "in->base." if floating else "in->"
+    saved = {reg: f"{context}saved[{reg - 16}]" for reg, _ in restores if reg != 31}
+    incoming = {reg: value.replace("in->", f"{context}base.registers.") for reg, value in REGISTERS.items()}
     incoming.update(saved)
-    incoming.update({29: "sp", 31: "in->base.ra"})
+    incoming.update({29: "sp", 31: f"{context}base.ra"})
+    if floating:
+        incoming.update({32 + reg: f"in->floating.fpr[{reg}]" for reg in range(32)})
+        incoming[FP_CONDITION] = "in->floating.condition"
 
     def path(start, values, pending_slot=None):
         statements = []
         declarations = []
 
         def append(instructions):
-            run = translate_run(instructions, values, saved)
+            run = translate(instructions, values, saved)
             if not run:
                 return False
             offset = len(statements)
@@ -223,6 +264,9 @@ def translate_conditional_context(decoded, address):
             if pc == restore_start:
                 statements.extend(f"(void)memory->read(memory->context, sp + {slot}u, 4u);"
                                   for _, slot in restores)
+                if floating:
+                    statements.extend(f"{incoming[reg]} = {values[reg]};"
+                                      for reg in range(32, 65) if values[reg] != incoming[reg])
                 statements.append(f"return {values[2]};")
                 break
             if pc in saves:
@@ -241,14 +285,26 @@ def translate_conditional_context(decoded, address):
                 statements.extend([
                     f"const uint32_t arguments_{pc}[4] = {{ {args} }};",
                     f"mhx_call_registers returned_{pc};",
-                    f"environment->call(memory->context, 0x{relocated_target(words[pc]):08x}u, "
-                    f"{link}, sp, arguments_{pc}, &returned_{pc});",
                 ])
+                head = f"environment->call(memory->context, 0x{relocated_target(words[pc]):08x}u, "
+                if floating:
+                    fp_args = ["        " + ", ".join(values[32 + reg] for reg in range(start, start + 4)) + ","
+                               for start in range(0, 32, 4)]
+                    statements.extend([
+                        f"const mhx_floating_registers floating_in_{pc} = {{",
+                        "    {", *fp_args, "    },", f"    {values[FP_CONDITION]},", "};",
+                        f"mhx_floating_return floating_out_{pc};",
+                        head + f"{link}, sp, arguments_{pc}, &floating_in_{pc}, &returned_{pc}, &floating_out_{pc});",
+                    ])
+                    values.update({32 + reg: f"floating_out_{pc}.fpr[{reg}]" for reg in range(20)})
+                    values[FP_CONDITION] = f"floating_out_{pc}.condition"
+                else:
+                    statements.append(head + f"{link}, sp, arguments_{pc}, &returned_{pc});")
                 del values[31]
                 values.update({reg: f"returned_{pc}.{name}" for reg, name in VOLATILE.items()})
                 start = pc + 2
                 continue
-            decoded_branch = branch_condition(words[pc], values)
+            decoded_branch = branch_decode(words[pc], values)
             if not decoded_branch:
                 return None
             condition, displacement, likely = decoded_branch
@@ -277,7 +333,7 @@ def translate_conditional_context(decoded, address):
         return None
     return (
         "const mhx_memory *memory = &environment->memory;",
-        f"uint32_t sp = in->base.sp - {frame}u;",
+        f"uint32_t sp = {context}base.sp - {frame}u;",
         *body,
     )
 
@@ -364,12 +420,19 @@ def reconstruct_call(decoded, address):
 
 
 def call_source(rows):
-    header = "call_context.h" if any(context for _, _, context in rows) else "call_leaf.h"
+    if any(floating for _, _, _, floating in rows):
+        header = "cop1_call.h"
+    else:
+        header = "call_context.h" if any(context for _, _, context, _ in rows) else "call_leaf.h"
     lines = [f'#include "{header}"']
-    for symbol, statements, context in rows:
-        environment = "mhx_context_environment" if context else "mhx_call_environment"
-        inputs = "mhx_context_inputs" if context else "mhx_call_inputs"
-        lines.extend(["", f"uint32_t {symbol}(const {environment} *environment, const {inputs} *in)",
+    for symbol, statements, context, floating in rows:
+        if floating:
+            environment, inputs = "mhx_cop1_call_environment", "mhx_cop1_call_inputs"
+        elif context:
+            environment, inputs = "mhx_context_environment", "const mhx_context_inputs"
+        else:
+            environment, inputs = "mhx_call_environment", "const mhx_call_inputs"
+        lines.extend(["", f"uint32_t {symbol}(const {environment} *environment, {inputs} *in)",
                       "{", *("    " + statement for statement in statements), "}"])
     return ("\n".join(lines) + "\n").encode()
 
@@ -405,13 +468,15 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                 projected_body, data_relocations = projection
                 current_classic = decode_frame(projected_body)
                 current_context = decode_context(projected_body)
-            statements = reconstruct_call(current_classic, address) if current_classic else None
+            floating = any(map(has_cop1, words))
+            statements = reconstruct_call(current_classic, address) if current_classic and not floating else None
             expanded = statements is None
             if expanded and current_context:
-                statements = (translate_context(current_context, address)
-                              or translate_conditional_context(current_context, address))
+                if not floating:
+                    statements = translate_context(current_context, address)
+                statements = statements or translate_conditional_context(current_context, address, floating)
             if statements:
                 metadata = [{"word": call, "type": 4, "target": f"{target:08x}",
                              **({"psp_import_stub": True} if target in imports else {})}
                             for call, target in zip(calls, targets)]
-                yield f"{address:08x}", body, statements, metadata, expanded, projected_body, data_relocations
+                yield f"{address:08x}", body, statements, metadata, expanded, projected_body, data_relocations, floating

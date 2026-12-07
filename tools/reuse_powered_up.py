@@ -10,7 +10,7 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from call_studies import CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
+from call_studies import COP1_CALL_HEADER, CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
 from cop1_studies import HEADER as COP1_HEADER, cop1_source, reconstruct_cop1
 from leaf_studies import (
@@ -174,17 +174,18 @@ def covered_cop1_candidates(rows, count):
 def covered_call_candidates(wrappers, count):
     # The original-word screen runs before a candidate enters the batch.
     # The integration check still needs the linked native implementation.
-    from check_c_batch import check_direct_calls
+    from check_c_batch import check_cop1_calls, check_direct_calls
 
     selected = []
     skipped = 0
     for candidate in wrappers:
         if len(selected) == count:
             break
-        address, _, _, sites, context, projected, _ = candidate
-        if any(is_branch(word) for word, in struct.iter_unpack("<I", projected)):
+        address, _, _, sites, context, projected, _, floating = candidate
+        if floating or any(is_branch(word) for word, in struct.iter_unpack("<I", projected)):
             try:
-                _, gaps = check_direct_calls(
+                check = check_cop1_calls if floating else check_direct_calls
+                _, gaps = check(
                     None, {f"mhx_{address}": (int(address, 16), projected, sites, context)},
                 )
             except ValueError:
@@ -319,9 +320,9 @@ def main():
     if selected_wrappers:
         new_sources = []
         source = f"src/mhx/call-batch-{number:03}.c"
-        for address, body, statements, metadata, context, projected, data_relocations in selected_wrappers:
+        for address, body, statements, metadata, context, projected, data_relocations, floating in selected_wrappers:
             symbol = f"mhx_{address}"
-            new_sources.append((symbol, statements, context))
+            new_sources.append((symbol, statements, context, floating))
             functions.append({
                 "hunter_x_address": address,
                 "kind": "new",
@@ -331,13 +332,16 @@ def main():
                 "psp_body_sha256": digest(body),
                 **({"direct_call": metadata[0]} if len(metadata) == 1 else {"direct_calls": metadata}),
                 **({"call_register_context": True} if context else {}),
+                **({"cop1_call_context": True} if floating else {}),
                 **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
                    if data_relocations else {}),
             })
         generated.update({"src/mhx/leaf.h": HEADER.encode(), "src/mhx/call_leaf.h": CALL_HEADER.encode(),
                           source: call_source(new_sources)})
-        if any(context for _, _, context in new_sources):
+        if any(context for _, _, context, _ in new_sources):
             generated["src/mhx/call_context.h"] = CONTEXT_HEADER.encode()
+        if any(floating for _, _, _, floating in new_sources):
+            generated.update({"src/mhx/cop1.h": COP1_HEADER.encode(), "src/mhx/cop1_call.h": COP1_CALL_HEADER.encode()})
     for path, contents in generated.items():
         target = ROOT / path
         target.parent.mkdir(parents=True, exist_ok=True)

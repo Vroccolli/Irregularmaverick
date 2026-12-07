@@ -54,6 +54,11 @@ game. Download the HTML and open it locally to inspect and filter the map.
   vary loaded fields independently and include values on either side of
   rounding or branch thresholds. Arithmetic
   exceptions, subnormal handling, and FPU status flags are outside this scope.
+- **COP1 call boundaries.** Framed routines also compare the floating
+  register bits and comparison condition supplied at each reached call.
+  The mock returns explicit values for FPRs 0 through 19 and the condition.
+  The check compares the caller's final floating state, integer return,
+  restored stack and registers, ordered memory effects, and reached call sites.
 - **Relocated addresses.** Some direct-call routines construct data addresses
   from HI16 and LO16 instructions, including one high operand shared by
   multiple low operands. The checker resolves each pair using
@@ -108,7 +113,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 46 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 47 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

@@ -109,14 +109,14 @@ def fp_expression(word, values):
     return None
 
 
-def translate_cop1(words, values):
+def translate_cop1(words, values, saved=()):
     statements = []
     declarations = []
     used_memory = stored = False
     for pc, word in words:
         opcode, base, register, _, immediate = decode(word)
         if opcode not in (17, 49, 57):
-            operation = translate_run([(pc, word)], values)
+            operation = translate_run([(pc, word)], values, saved)
             if not operation:
                 return None
             start = len(statements)
