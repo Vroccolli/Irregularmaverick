@@ -159,6 +159,24 @@ class FieldFixtures:
         trials = (case for group in zip_longest(*paths) for case in group if case is not None)
         yield from islice(dict.fromkeys(islice(trials, 2 * limit)), limit)
 
+    def follow_up_fields(self, covered):
+        """Keep the first replayed field while varying a disjoint field."""
+        for mode in ("observed-fields", "fields", "derived-fields"):
+            for (index, initial), added in self.supplemental(covered, limit=96, mode=mode):
+                if field_bytes(initial).isdisjoint(field_bytes(added)):
+                    yield index, (initial, added), False, None, None
+
+
+def field_bytes(field):
+    address, width, _ = field
+    return {(address + offset) & MASK for offset in range(width)}
+
+
+def initial_overrides(field):
+    if field is None or len(field) == 4:
+        return ()
+    return (field,) if len(field) == 3 else field
+
 
 def compared_mutations(operands, registers):
     if operands is None:

@@ -63,6 +63,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   image field during the mock call when the original caller wrote the field
   before the call and read it afterward. The checker replays each variation
   in C.
+  When an input field opens a new path, the checker can keep that change
+  and vary a second field without overlapping the first field's bytes.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
@@ -180,7 +182,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 110 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 111 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
