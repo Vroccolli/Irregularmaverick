@@ -7,6 +7,7 @@ from compare_builds import BASE
 
 class LoadedData:
     def __init__(self, path):
+        self.path = path.resolve()
         blob = path.read_bytes()
         phoff, shoff = struct.unpack_from("<II", blob, 28)
         phsize, phcount, shsize, shcount, name_id = struct.unpack_from("<HHHHH", blob, 42)

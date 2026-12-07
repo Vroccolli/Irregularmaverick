@@ -1,7 +1,10 @@
 """Conservative integer branch proofs for the original PSP instruction words."""
 
 from collections import defaultdict, deque
+from dataclasses import dataclass
 from functools import lru_cache
+import math
+import struct
 
 from leaf_studies import immediate_signed
 
@@ -11,7 +14,54 @@ SIGN = 0x80000000
 UNKNOWN = (0, 0)
 ZERO = (MASK, 0)
 BOOLEAN = (MASK ^ 1, 0)
-EMPTY = (ZERO,) + (UNKNOWN,) * 31
+CONDITION = 64
+EMPTY = (ZERO,) + (UNKNOWN,) * 63 + (BOOLEAN,)
+
+
+@dataclass(frozen=True)
+class State:
+    bits: tuple
+    equal: frozenset = frozenset()
+    different: frozenset = frozenset()
+
+
+def pair(left, right):
+    return (min(left, right), max(left, right))
+
+
+def partners(pairs, register):
+    return {right if left == register else left for left, right in pairs if register in (left, right)}
+
+
+def assign(state, register, value, source=None):
+    if not register:
+        return state
+    bits = replace(state.bits, register, value)
+    if register >= 32 or source == register:
+        return State(bits, state.equal, state.different)
+    equal = frozenset(edge for edge in state.equal if register not in edge)
+    different = frozenset(edge for edge in state.different if register not in edge)
+    if source is not None:
+        equal |= frozenset(pair(register, other)
+                           for other in partners(equal, source) | {source})
+        different |= frozenset(pair(register, other) for other in partners(different, source))
+    return State(bits, equal, different)
+
+
+def relate(state, rs, rt, same):
+    if rs == rt:
+        return state
+    left = partners(state.equal, rs) | {rs}
+    right = partners(state.equal, rt) | {rt}
+    if not same:
+        pairs = frozenset(pair(a, b) for a in left for b in right)
+        return State(state.bits, state.equal, state.different | pairs)
+
+    both = left | right
+    unequal = partners(state.different, rs) | partners(state.different, rt)
+    equal = state.equal | frozenset(pair(a, b) for a in left for b in right if a != b)
+    different = state.different | frozenset(pair(a, b) for a in both for b in unequal)
+    return State(state.bits, equal, different)
 
 
 def exact(value):
@@ -92,13 +142,93 @@ def register_write(word, state):
             return rd, right
         return rd, UNKNOWN
     if op in (36, 37, 38, 39) and not shift:
+        if rs == rt and op in (36, 37, 38):
+            return rd, ZERO if op == 38 else left
         return rd, bitwise(op, left, right)
     if op in (42, 43) and not shift:
         return rd, less_than(left, right, signed=op == 42)
     return None
 
 
-def step(word, state):
+def float_relations(left, right):
+    a, b = constant(left), constant(right)
+    if a is not None and b is not None:
+        x, y = struct.unpack("<ff", struct.pack("<II", a, b))
+        if math.isfinite(x) and math.isfinite(y):
+            return {(x > y) - (x < y)}
+        return {-1, 0, 1}
+
+    def signs(pair):
+        minus, plus = not bool(pair[0] & SIGN), not bool(pair[1] & SIGN)
+        can_be_nonzero = pair[0] & ~SIGN != MASK ^ SIGN
+        out = set()
+        if not pair[1] & ~SIGN:
+            out.add(0)
+        if can_be_nonzero:
+            if minus:
+                out.add(-1)
+            if plus:
+                out.add(1)
+        return out
+
+    relations = set()
+    for x in signs(left):
+        for y in signs(right):
+            if x == y and x:
+                relations.update((-1, 0, 1))
+            else:
+                relations.add((x > y) - (x < y))
+    return relations
+
+
+def floating_write(word, state):
+    fmt, target, source = word >> 21 & 31, word >> 16 & 31, word >> 11 & 31
+    dest, op = word >> 6 & 31, word & 63
+    value = state[32 + source]
+    if fmt == 0 and not word & 0x7FF:
+        return target, value
+    if fmt == 4 and not word & 0x7FF:
+        return 32 + source, state[target]
+    if fmt == 20 and op == 32 and target == 0:
+        number = constant(value)
+        if number is not None:
+            signed = number if number < SIGN else number - (1 << 32)
+            bits, = struct.unpack("<I", struct.pack("<f", signed))
+            return 32 + dest, exact(bits)
+        return 32 + dest, (value[0] & SIGN, value[1] & SIGN)
+    if fmt != 16:
+        return None
+    if op in (50, 60, 62) and dest == 0:
+        orders = {0} if source == target else float_relations(value, state[32 + target])
+        predicate = {50: {0}, 60: {-1}, 62: {-1, 0}}[op]
+        if orders and orders <= predicate:
+            return CONDITION, exact(1)
+        if orders and not orders & predicate:
+            return CONDITION, ZERO
+        return CONDITION, BOOLEAN
+    if op in (0, 1, 2, 3):
+        a, b = value, state[32 + target]
+        if op in (2, 3):
+            zeros, ones = bitwise(38, a, b)
+            return 32 + dest, (zeros & SIGN, ones & SIGN)
+        return 32 + dest, UNKNOWN
+    if target:
+        return None
+    zeros, ones = value
+    if op == 4:
+        return 32 + dest, (zeros & SIGN, ones & SIGN)
+    if op == 5:
+        return 32 + dest, (zeros | SIGN, ones & ~SIGN)
+    if op == 6:
+        return 32 + dest, value
+    if op == 7:
+        return 32 + dest, bitwise(38, value, exact(SIGN))
+    if op == 13:
+        return 32 + dest, (zeros & SIGN, 0)
+    return None
+
+
+def result(word, state):
     opcode, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
     if opcode == 0:
         write = register_write(word, state)
@@ -116,16 +246,43 @@ def step(word, state):
         write = rt, UNKNOWN
     elif opcode in (36, 37):
         write = rt, (0xFFFFFF00 if opcode == 36 else 0xFFFF0000, 0)
-    elif opcode in (40, 41, 43, 49, 57):
-        return state
+    elif opcode in (40, 41, 43, 57):
+        return 0, ZERO
+    elif opcode == 49:
+        write = 32 + rt, UNKNOWN
     elif opcode == 17:
-        write = (rt, UNKNOWN) if rs in (0, 2) else (0, ZERO) if rs in (4, 6, 16, 20) else None
+        write = floating_write(word, state)
     else:
         write = None
+    return write
+
+
+def copy_source(word, state):
+    opcode, rs, rt, rd, shift, op = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 11 & 31, word >> 6 & 31, word & 63
+    if opcode in (9, 13, 14) and not word & 65535:
+        return rs
+    if opcode or shift:
+        return None
+    if op in (0, 2, 3) and not rs:
+        return rt
+    if op in (36, 37) and rs == rt:
+        return rs
+    left, right = constant(state[rs]), constant(state[rt])
+    if op in (33, 35, 37, 38) and right == 0:
+        return rs
+    if op in (33, 37, 38) and left == 0:
+        return rt
+    if op in (10, 11) and right is not None:
+        return rs if (right == 0) == (op == 10) else rd
+    return None
+
+
+def step(word, state):
+    write = result(word, state.bits)
     if write is None:
         return None
-    reg, value = write
-    return replace(state, reg, value)
+    register, value = write
+    return assign(state, register, value, copy_source(word, state.bits) if 0 < register < 32 else None)
 
 
 def replace(state, register, value):
@@ -145,12 +302,12 @@ def branch_mode(word):
 
 def possible(word, state):
     opcode, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
-    left, right = state[rs], state[rt]
+    left, right = state.bits[rs], state.bits[rt]
     if opcode in (4, 5, 20, 21):
         equal_branch = opcode in (4, 20)
-        if rs == rt or (left == right and constant(left) is not None):
+        if rs == rt or pair(rs, rt) in state.equal or (left == right and constant(left) is not None):
             return (equal_branch,)
-        if (left[0] & right[1]) or (left[1] & right[0]):
+        if pair(rs, rt) in state.different or (left[0] & right[1]) or (left[1] & right[0]):
             return (not equal_branch,)
     elif opcode in (1, 6, 7, 22, 23):
         lo, hi = low_high(left, signed=True)
@@ -159,10 +316,16 @@ def possible(word, state):
                 return ((hi < SIGN) == (rt % 2 == 0),)
         elif hi <= SIGN or lo > SIGN:
             return ((hi <= SIGN) == (opcode in (6, 22)),)
+        elif lo >= SIGN and pair(rs, 0) in state.different:
+            return (opcode in (7, 23),)
+    elif word >> 21 == 0x45000000 >> 21:
+        condition = constant(state.bits[CONDITION])
+        if condition is not None:
+            return (bool(condition) == bool(rt & 1),)
     return (False, True)
 
 
-def refine(word, state, taken):
+def refine_bits(word, state, taken):
     opcode, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
     left, right = state[rs], state[rt]
     if opcode in (4, 5, 20, 21):
@@ -180,7 +343,19 @@ def refine(word, state, taken):
         return replace(state, rs, (left[0], left[1] | SIGN) if negative else (left[0] | SIGN, left[1]))
     if opcode in (6, 7, 22, 23) and taken == (opcode in (7, 23)):
         return replace(state, rs, (left[0] | SIGN, left[1]))
+    if word >> 21 == 0x45000000 >> 21:
+        return replace(state, CONDITION, exact(int(taken == bool(rt & 1))))
     return state
+
+
+def refine(word, state, taken):
+    opcode, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
+    refined = State(refine_bits(word, state.bits, taken), state.equal, state.different)
+    if opcode in (4, 5, 20, 21):
+        return relate(refined, rs, rt, taken == (opcode in (4, 20)))
+    if opcode in (6, 7, 22, 23) and taken == (opcode in (7, 23)):
+        return relate(refined, rs, 0, False)
+    return refined
 
 
 def flow_kind(word):
@@ -200,7 +375,7 @@ def flow_kind(word):
 @lru_cache(maxsize=4096)
 def proven_directions(words):
     """Return branch outcomes that follow from all paths through the known code."""
-    incoming = {0: EMPTY}
+    incoming = {0: State(EMPTY)}
     pending = deque([0])
     outcomes = defaultdict(set)
     while pending:
@@ -221,11 +396,16 @@ def proven_directions(words):
               or flow_kind(words[pc + 1]) != "instruction"):
             return {}
         elif kind == "call":
-            after = step(words[pc + 1], replace(before, 31, UNKNOWN))
+            after = step(words[pc + 1], assign(before, 31, UNKNOWN))
             if after is None:
                 return {}
-            preserved = {0, 16, 17, 18, 19, 20, 21, 22, 23, 29, 30}
-            successors = ((pc + 2, tuple(after[reg] if reg in preserved else UNKNOWN for reg in range(32))),)
+            preserved = {0, *range(16, 24), 29, 30, *range(52, 64)}
+            clobbered = tuple(after.bits[reg] if reg in preserved else UNKNOWN for reg in range(CONDITION))
+            successors = ((pc + 2, State(
+                (*clobbered, BOOLEAN),
+                frozenset(edge for edge in after.equal if all(reg in preserved for reg in edge)),
+                frozenset(edge for edge in after.different if all(reg in preserved for reg in edge)),
+            )),)
         else:
             likely = branch_mode(word)
             target = pc + 1 + immediate_signed(word & 65535)
@@ -242,8 +422,9 @@ def proven_directions(words):
             if not 0 <= at < len(words):
                 return {}
             existing = incoming.get(at)
-            joined = state if existing is None else tuple(
-                (left[0] & right[0], left[1] & right[1]) for left, right in zip(state, existing)
+            joined = state if existing is None else State(
+                tuple((left[0] & right[0], left[1] & right[1]) for left, right in zip(state.bits, existing.bits)),
+                state.equal & existing.equal, state.different & existing.different,
             )
             if existing != joined:
                 incoming[at] = joined

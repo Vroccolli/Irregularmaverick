@@ -269,6 +269,9 @@ def branch_step(instructions, pc, registers, read, write, decisions, *, execute=
         taken = (signed < 0) if rt in (0, 2) else (signed >= 0)
     else:
         return None
+    if isinstance(decisions, BranchTrace):
+        compared_right = right if op in (4, 5, 20, 21) else 0
+        decisions.compare(pc, taken, (left, compared_right, False))
     decisions.add((pc, taken))
     if taken or not (op >= 20 or (op == 1 and rt in (2, 3))):
         execute(instructions[pc + 1], registers, read, write)
@@ -345,6 +348,9 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
         if fpr is None:
             execute_integer(word, registers, read, write)
         else:
+            if (isinstance(decisions, BranchTrace) and word >> 21 == 0x46000000 >> 21
+                    and word & 63 in (50, 60, 62)):
+                decisions.floating_comparison = (fpr[word >> 11 & 31], fpr[word >> 16 & 31], True)
             condition = execute_cop1(word, registers, fpr, condition, read, write)
 
     visits = dict.fromkeys(loop_targets, 0)
@@ -386,9 +392,14 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             arguments = (target, registers[31], registers[29], registers[4:8 + len(extra)])
             if fpr is None:
                 result = call(*arguments)
+                if isinstance(decisions, BranchTrace):
+                    decisions.call_result(result)
             else:
                 result, returned_float, condition = call(*arguments, tuple(fpr), condition)
                 fpr[:20] = returned_float
+                if isinstance(decisions, BranchTrace):
+                    decisions.call_result(result, returned_float)
+                    decisions.floating_comparison = None
             # The host hook returns v0. Other caller-saved registers are outside this contract.
             registers[31] = 0xBAD0101F
             registers[32:34] = (0xBAD01020, 0xBAD01021)
@@ -615,11 +626,13 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
-            yield from ((index, None, False) for index in range(len(cases)))
-            yield from ((index, field, False) for index, field in field_fixtures.supplemental(seen_branches))
-            yield from ((index, None, True) for index in image_fixtures.indices)
+            yield from ((index, None, False, None) for index in range(len(cases)))
+            yield from ((index, field, False, None) for index, field in field_fixtures.supplemental(seen_branches))
+            yield from ((index, None, False, result)
+                        for index, result in field_fixtures.supplemental(seen_branches, call_results=True))
+            yield from ((index, None, True, None) for index in image_fixtures.indices)
 
-        for index, field, loaded in trials():
+        for index, field, loaded, return_override in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
             extra = extra_arguments(inputs, index) if extended else ()
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in saved_registers)
@@ -666,34 +679,36 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                     value = (result + ordinal * 0x01000001) & MASK32
                     ordinal += 1
                     write(0x41000000 + (target & 0xFFFF), 4, value)
+                    returned = return_override[2] if return_override and return_override[:2] == (ordinal - 1, 2) else value
                     if context:
                         outputs = {
                             reg: value if supplemental
                             else (value ^ (reg * 0x7F030B01) ^ arguments[reg % argument_count]) & MASK32
                             for reg in volatile
                         }
-                        outputs[2] = value
+                        outputs[2] = returned
                         return outputs
-                    return value
+                    return returned
 
                 return read, write, call
 
             expected_events = []
-            decisions = BranchTrace(expected_events) if field is None else set()
+            baseline = field is None and not loaded and return_override is None
+            decisions = BranchTrace(expected_events) if baseline else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
                                                 *hooks(expected_events), extra=extra, switches=switches)
             except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile, OutsideSwitchProfile):
                 continue
             finally:
-                if field is None and not loaded:
+                if baseline:
                     image_fixtures.observe(index, expected_events)
             verify_branch_proofs(symbol, proofs, decisions)
-            if field is None:
+            if baseline:
                 field_fixtures.observe(index, decisions, seen_branches)
             new_call_witness = call_coverage.observe(expected_events)
             has_new_coverage = new_call_witness or bool(decisions - seen_branches)
-            if (supplemental or field is not None or loaded) and not has_new_coverage and tested >= 5:
+            if (supplemental or not baseline) and not has_new_coverage and tested >= 5:
                 continue
             if library is not None:
                 actual_events = []
@@ -721,7 +736,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             comparisons += 1
             tested += 1
             seen_branches.update(decisions)
-            if ((seed is not None or field is not None or loaded) and tested >= 5
+            if ((seed is not None or not baseline) and tested >= 5
                     and directions <= seen_branches and not call_coverage.missing()):
                 break
         missing_sites = call_coverage.missing()
@@ -1120,6 +1135,8 @@ def cop1_branch_step(instructions, pc, registers, read, write, decisions, condit
     if mode not in (0, 1, 2, 3):
         raise ValueError(f"Unsupported COP1 branch {word:08x}")
     taken = bool(condition) == bool(mode & 1)
+    if isinstance(decisions, BranchTrace):
+        decisions.compare(pc, taken, decisions.floating_comparison)
     decisions.add((pc, taken))
     if taken or mode < 2:
         execute(instructions[pc + 1], registers, read, write)
@@ -1384,11 +1401,13 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
-            yield from ((index, None, False) for index in range(len(fixtures)))
-            yield from ((index, field, False) for index, field in field_fixtures.supplemental(seen_branches))
-            yield from ((index, None, True) for index in image_fixtures.indices)
+            yield from ((index, None, False, None) for index in range(len(fixtures)))
+            yield from ((index, field, False, None) for index, field in field_fixtures.supplemental(seen_branches))
+            yield from ((index, None, False, result)
+                        for index, result in field_fixtures.supplemental(seen_branches, call_results=True))
+            yield from ((index, None, True, None) for index in image_fixtures.indices)
 
-        for i, field, loaded in trials():
+        for i, field, loaded, return_override in trials():
             incoming = fixtures[i]
             extra = extra_arguments(incoming, i) if extended else ()
             pointer = (INDIRECT_WITNESSES[(i - indirect_start) // 4]
@@ -1456,13 +1475,21 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                     fp_seed = i // 7 if alternate else i
                     floats = tuple(available_float[(fp_seed + lane + ordinal) % len(available_float)]
                                    for lane in range(20))
+                    if return_override and return_override[0] == ordinal:
+                        _, register, override_word = return_override
+                        if register == 2:
+                            integer[2] = override_word
+                        else:
+                            lane = register - 32
+                            floats = (*floats[:lane], override_word, *floats[lane + 1:])
                     ordinal += 1
                     return integer, floats, (i + ordinal) & 1
 
                 return read, write, call
 
             expected_events = []
-            decisions = BranchTrace(expected_events) if field is None else set()
+            baseline = field is None and not loaded and return_override is None
+            decisions = BranchTrace(expected_events) if baseline else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
                                                 *hooks(expected_events), floating=(fprs, initial_condition),
@@ -1471,10 +1498,10 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                     OutsideLoopProfile, OutsideSwitchProfile):
                 continue
             finally:
-                if field is None and not loaded:
+                if baseline:
                     image_fixtures.observe(i, expected_events)
             verify_branch_proofs(symbol, proofs, decisions)
-            if field is None:
+            if baseline:
                 field_fixtures.observe(i, decisions, seen_branches)
             has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
             if tested >= 5 and not has_new_coverage:

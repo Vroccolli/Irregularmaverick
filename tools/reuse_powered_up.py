@@ -14,6 +14,7 @@ from pathlib import Path
 from call_studies import COP1_CALL_HEADER, CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
 from cop1_studies import HEADER as COP1_HEADER, cop1_source, reconstruct_cop1
+from coverage_scan import screen
 from elf_data import LoadedData
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, FRAME_POINTER_HEADER, HEADER as EXTENDED_CALL_HEADER
 from leaf_studies import (
@@ -178,12 +179,10 @@ def covered_cop1_candidates(rows, count):
 def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
     # The original-word screen runs before a candidate enters the batch.
     # The integration check still needs the linked native implementation.
-    from check_c_batch import check_cop1_calls, check_direct_calls
-
     cache = {}
     if cache_path is not None:
         checker_files = ("branch_facts.py", "check_c_batch.py", "call_control_flow.py", "elf_data.py", "extended_call.py",
-                         "field_fixtures.py", "hilo_studies.py", "local_switches.py", "sparse_code.py")
+                         "coverage_scan.py", "field_fixtures.py", "hilo_studies.py", "local_switches.py", "sparse_code.py")
         version = digest(json.dumps([
             sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
         ]).encode())
@@ -197,33 +196,34 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
     selected = []
     skipped = 0
     dirty = False
-    for candidate in wrappers:
+    for start in range(0, len(wrappers), 48):
         if len(selected) == count:
             break
-        address, _, _, sites, context, projected, _, floating, switches, layout = candidate
-        if (floating or switches or layout or context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
-                or any("target_register" in site for site in sites)
-                or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
-            switch_evidence = [table.evidence() for table in switches]
-            key = digest(json.dumps([address, sites, context, floating, digest(projected), switch_evidence,
-                                     loaded_data is not None, layout.evidence() if layout else None],
-                                    sort_keys=True).encode())
-            eligible = cache.get(key)
-            if not isinstance(eligible, bool):
-                try:
-                    check = check_cop1_calls if floating else check_direct_calls
-                    _, gaps = check(
-                        None, {f"mhx_{address}": (int(address, 16), projected, sites, context, switches)}, loaded_data,
-                    )
-                    eligible = not gaps
-                except ValueError:
-                    eligible = False
-                cache[key] = eligible
-                dirty = True
-            if not eligible:
+        group = []
+        tasks = {}
+        for candidate in wrappers[start:start + 48]:
+            address, _, _, sites, context, projected, _, floating, switches, layout = candidate
+            key = None
+            if (floating or switches or layout or context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
+                    or any("target_register" in site for site in sites)
+                    or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
+                switch_evidence = [table.evidence() for table in switches]
+                key = digest(json.dumps([address, sites, context, floating, digest(projected), switch_evidence,
+                                         loaded_data is not None, layout.evidence() if layout else None],
+                                        sort_keys=True).encode())
+                if not isinstance(cache.get(key), bool):
+                    tasks[key] = (address, projected, sites, context, floating, switches)
+            group.append((candidate, key))
+        if tasks:
+            cache.update(zip(tasks, screen(list(tasks.values()), loaded_data), strict=True))
+            dirty = True
+        for candidate, key in group:
+            if len(selected) == count:
+                break
+            if key is not None and not cache[key]:
                 skipped += 1
                 continue
-        selected.append(candidate)
+            selected.append(candidate)
     if dirty and cache_path is not None:
         try:
             cache_path.write_text(json.dumps({"version": version, "results": cache}), encoding="utf-8")
