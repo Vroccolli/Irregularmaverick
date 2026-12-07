@@ -480,7 +480,7 @@ def call_source(rows):
     return ("\n".join(lines) + "\n").encode()
 
 
-def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
+def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None):
     _, text_start, text, relocations, _ = elf
     moves = dict(relocations)
     for body, rows in bodies.items():
@@ -503,7 +503,9 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
         for address, _ in rows:
             if f"{address:08x}" in excluded:
                 continue
-            covered = [(i, moves[address - BASE + 4 * i]) for i in range(len(words))
+            layout = layouts.get(address) if layouts else None
+            owned_words = (offset // 4 for offset in layout.byte_offsets()) if layout else range(len(words))
+            covered = [(i, moves[address - BASE + 4 * i]) for i in owned_words
                        if address - BASE + 4 * i in moves]
             expected_calls = [(call, 4) for call in direct]
             if [entry for entry in covered if entry[1] & 255 == 4] != expected_calls:
@@ -511,7 +513,7 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
             projected_body, data_relocations = body, []
             current_classic, current_context = classic, context
             if covered != expected_calls:
-                projection = mapped.project(address, body) if mapped else None
+                projection = mapped.project(address, body, layout) if mapped else None
                 if projection is None:
                     continue
                 projected_body, data_relocations = projection
@@ -557,4 +559,4 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                     for call in calls
                 ]
                 yield (f"{address:08x}", body, statements, metadata, expanded, projected_body,
-                       data_relocations, floating, switch_tables)
+                       data_relocations, floating, switch_tables, layout)

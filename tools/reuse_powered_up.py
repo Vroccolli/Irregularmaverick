@@ -14,11 +14,13 @@ from pathlib import Path
 from call_studies import COP1_CALL_HEADER, CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
 from cop1_studies import HEADER as COP1_HEADER, cop1_source, reconstruct_cop1
+from elf_data import LoadedData
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, FRAME_POINTER_HEADER, HEADER as EXTENDED_CALL_HEADER
 from leaf_studies import (
     HEADER, candidate_source, is_branch, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
 from mapped_text import MappedText
+from sparse_code import read_sparse_ranges
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -173,15 +175,15 @@ def covered_cop1_candidates(rows, count):
     return selected
 
 
-def covered_call_candidates(wrappers, count, cache_path=None):
+def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
     # The original-word screen runs before a candidate enters the batch.
     # The integration check still needs the linked native implementation.
     from check_c_batch import check_cop1_calls, check_direct_calls
 
     cache = {}
     if cache_path is not None:
-        checker_files = ("check_c_batch.py", "call_control_flow.py", "extended_call.py",
-                         "field_fixtures.py", "hilo_studies.py", "local_switches.py")
+        checker_files = ("check_c_batch.py", "call_control_flow.py", "elf_data.py", "extended_call.py",
+                         "field_fixtures.py", "hilo_studies.py", "local_switches.py", "sparse_code.py")
         version = digest(json.dumps([
             sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
         ]).encode())
@@ -198,19 +200,20 @@ def covered_call_candidates(wrappers, count, cache_path=None):
     for candidate in wrappers:
         if len(selected) == count:
             break
-        address, _, _, sites, context, projected, _, floating, switches = candidate
-        if (floating or switches or context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
+        address, _, _, sites, context, projected, _, floating, switches, layout = candidate
+        if (floating or switches or layout or context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
                 or any("target_register" in site for site in sites)
                 or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
             switch_evidence = [table.evidence() for table in switches]
-            key = digest(json.dumps([address, sites, context, floating, digest(projected), switch_evidence],
+            key = digest(json.dumps([address, sites, context, floating, digest(projected), switch_evidence,
+                                     loaded_data is not None, layout.evidence() if layout else None],
                                     sort_keys=True).encode())
             eligible = cache.get(key)
             if not isinstance(eligible, bool):
                 try:
                     check = check_cop1_calls if floating else check_direct_calls
                     _, gaps = check(
-                        None, {f"mhx_{address}": (int(address, 16), projected, sites, context, switches)},
+                        None, {f"mhx_{address}": (int(address, 16), projected, sites, context, switches)}, loaded_data,
                     )
                     eligible = not gaps
                 except ValueError:
@@ -267,11 +270,25 @@ def main():
     excluded = completed | {row[0] for row in remaining} | {row[0] for row in additional}
     cop1 = sorted(cop1_candidates(hunter, excluded, mapped), key=lambda row: (-len(row[1]), row[0]))
     with (ROOT / "index/main-functions.csv").open(newline="", encoding="utf-8") as file:
-        imports = {int(row["address"], 16) for row in csv.DictReader(file) if row["psp_import_stub"] == "true"}
+        index = {int(row["address"], 16): row for row in csv.DictReader(file)}
+    imports = {address for address, row in index.items() if row["psp_import_stub"] == "true"}
+    layouts, sparse_digest = {}, None
+    sparse_path = args.ranges_dir / "hunter-x-sparse-ranges.csv"
+    call_bodies = defaultdict(list, {body: list(rows) for body, rows in hunter.items()})
+    if sparse_path.is_file():
+        layouts, sparse_digest = read_sparse_ranges(sparse_path)
+        _, text_start, text, _, _ = hunter_elf
+        for address, layout in layouts.items():
+            row = index[address]
+            if layout.body_size != int(row["body_bytes"]):
+                raise ValueError(f"{address:08x} has a sparse size that differs from the function index")
+            if address not in imports and f"{address:08x}" not in completed:
+                body = layout.materialize(text, BASE + text_start)
+                call_bodies[body].append((address, False))
     wrappers = sorted(
-        call_candidates(hunter_elf, hunter, completed | {row[0] for row in remaining}
-                        | {row[0] for row in additional}, mapped, imports),
-        key=lambda row: (bool(row[6]), bool(row[4]), len(row[3]), -len(row[1]), row[0]),
+        call_candidates(hunter_elf, call_bodies, completed | {row[0] for row in remaining}
+                        | {row[0] for row in additional}, mapped, imports, layouts),
+        key=lambda row: (row[9] is None, bool(row[6]), bool(row[4]), len(row[3]), -len(row[1]), row[0]),
     )
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
@@ -286,7 +303,8 @@ def main():
     coverage_cache = ROOT / "local" / "call-coverage-cache.json"
     selected_leaf_addresses = {row[0] for row in selected_cop1}
     wrappers = [row for row in wrappers if row[0] not in selected_leaf_addresses]
-    selected_wrappers = covered_call_candidates(wrappers, needed_wrappers, coverage_cache) if needed_wrappers else []
+    selected_wrappers = (covered_call_candidates(wrappers, needed_wrappers, coverage_cache, LoadedData(args.hunter_x))
+                         if needed_wrappers else [])
     if len(additional) + len(selected_cop1) + len(selected_wrappers) < new_count:
         raise SystemExit("Fewer than 50 supported candidates remain for a future batch.")
 
@@ -359,16 +377,17 @@ def main():
     if selected_wrappers:
         new_sources = []
         source = f"src/mhx/call-batch-{number:03}.c"
-        for address, body, statements, metadata, context, projected, data_relocations, floating, switches in selected_wrappers:
+        for address, body, statements, metadata, context, projected, data_relocations, floating, switches, layout in selected_wrappers:
             symbol = f"mhx_{address}"
             new_sources.append((symbol, statements, context, floating))
+            original_bytes = layout.body(body) if layout else body
             functions.append({
                 "hunter_x_address": address,
                 "kind": "new",
                 "symbol": symbol,
                 "source": source,
-                "body_bytes": len(body),
-                "psp_body_sha256": digest(body),
+                "body_bytes": len(original_bytes),
+                "psp_body_sha256": digest(original_bytes),
                 **({"stack_context_leaf": True} if not metadata else
                    {"direct_call": metadata[0]} if len(metadata) == 1 else {"direct_calls": metadata}),
                 **({"call_register_context": True} if context else {}),
@@ -376,6 +395,7 @@ def main():
                 **({FRAME_POINTER: True} if context == FRAME_POINTER else {}),
                 **({"cop1_call_context": True} if floating else {}),
                 **({"switch_tables": [table.evidence() for table in switches]} if switches else {}),
+                **({"code_ranges": layout.evidence()} if layout else {}),
                 **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
                    if data_relocations else {}),
             })
@@ -409,6 +429,8 @@ def main():
     }
     if any(row.get("data_relocations") for row in functions):
         manifest["mapped_text_sha256"] = mapped.sha256
+    if any(row.get("code_ranges") for row in functions):
+        manifest["sparse_ranges_sha256"] = sparse_digest
     out = ROOT / "study" / f"batch-{manifest['batch']:03}.json"
     out.parent.mkdir(exist_ok=True)
     with out.open("x", encoding="utf-8", newline="\n") as file:

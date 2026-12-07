@@ -40,18 +40,21 @@ class MappedText:
         if len(self.relocations) != len(moves):
             raise ValueError("Duplicate relocation addresses are outside this verifier's scope")
 
-    def project(self, address, body):
+    def project(self, address, body, layout=None):
         """Return typed HI16/LO16 evidence and code with verified data operands."""
         relative = address - BASE
         start = relative - self.start
         loaded = self.loaded[start:start + len(body)]
-        if start < 0 or len(body) != len(loaded) or body != self.text[start:start + len(body)]:
+        original = (layout.materialize(self.text, BASE + self.start)
+                    if layout else self.text[start:start + len(body)])
+        if start < 0 or len(body) != len(loaded) or body != original:
             raise ValueError(f"{address:08x} does not match the two text images")
         projection = bytearray(body)
         records = []
         high_words = {}
         unmatched = set()
-        for offset in range(0, len(body), 4):
+        offsets = layout.byte_offsets() if layout else range(0, len(body), 4)
+        for offset in offsets:
             raw, = struct.unpack_from("<I", body, offset)
             actual, = struct.unpack_from("<I", loaded, offset)
             info = self.relocations.get(relative + offset)

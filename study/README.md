@@ -78,6 +78,11 @@ game. Download the HTML and open it locally to inspect and filter the map.
   entry from the executable's read-only data and relocation records.
   The fixtures supply those relocated words and require an original
   execution witness for every distinct destination before accepting C.
+- **Disjoint function ranges.** The optional `hunter-x-sparse-ranges.csv`
+  comes from running `ExportSparseFunctions.java` against the local
+  Ghidra project. Manifests preserve each owned address range and hash the
+  owned bytes in order. The translator keeps the original branch addresses
+  and rejects paths that enter gaps between those ranges.
 - **Loops inside framed callers.** The checker interprets backward branches
   from the original PSP words. It compares all repeated calls and memory
   events in execution order and requires the recorded branch outcomes.
@@ -166,7 +171,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 102 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 103 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

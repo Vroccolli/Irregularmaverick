@@ -13,22 +13,26 @@ from pathlib import Path
 
 from call_control_flow import LOOP_VISITS
 from compare_builds import BASE, psp_text
+from elf_data import ImageTrials, LoadedData
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, extra_arguments
 from field_fixtures import BranchTrace, FieldFixtures
 from mapped_text import MappedText
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
+from sparse_code import read_sparse_ranges
 
 
-def original_at(elf, address, size, calls=None, data_relocations=()):
+def original_at(elf, address, size, calls=None, data_relocations=(), layout=None):
     _, text_start, text, relocations, _ = elf
     virtual = int(address, 16) - BASE
     offset = virtual - text_start
+    span_size = layout.span_size if layout else size
     if not (size >= 8 and size % 4 == 0 and offset % 4 == 0
-            and 0 <= offset <= len(text) - size):
+            and 0 <= offset <= len(text) - span_size):
         raise ValueError(f"{address} is outside aligned executable text")
-    original = text[offset:offset + size]
-    moves = [(at - virtual, kind) for at, kind in relocations if virtual <= at < virtual + size and kind & 255]
+    original = layout.materialize(text, BASE + text_start) if layout else text[offset:offset + size]
+    moves = [(at - virtual, kind) for at, kind in relocations
+             if virtual <= at < virtual + span_size and kind & 255 and (not layout or layout.owns(BASE + at))]
     if calls is None and not data_relocations:
         if moves:
             raise ValueError(f"{address} has a relocation")
@@ -41,7 +45,8 @@ def original_at(elf, address, size, calls=None, data_relocations=()):
             raise ValueError(f"{address} does not have the recorded relocations")
         for call in calls or ():
             word = call["word"]
-            if not 0 <= word < size // 4 - 1:
+            if (not 0 <= word < span_size // 4 - 1
+                    or layout and not all(layout.owns(layout.entry + offset) for offset in (word * 4, word * 4 + 4))):
                 raise ValueError(f"{address} has invalid call evidence")
             opcode, = struct.unpack_from("<I", original, word * 4)
             if "target_register" in call:
@@ -55,7 +60,7 @@ def original_at(elf, address, size, calls=None, data_relocations=()):
     return original
 
 
-def check_integrated_batches(args, hunter, powered, batches, mapped):
+def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layouts, sparse_digest):
     with (ROOT / "index/main-functions.csv").open(newline="", encoding="utf-8") as file:
         index = {row["address"]: row for row in csv.DictReader(file)}
     functions = {}
@@ -92,9 +97,16 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
                 raise ValueError(f"{address} has inconsistent frame pointer evidence")
             data_relocations = row.get("data_relocations", ())
             switch_evidence = row.get("switch_tables", ())
-            original = original_at(hunter, address, size, calls, data_relocations)
+            layout = None
+            if "code_ranges" in row:
+                layout = sparse_layouts.get(int(address, 16))
+                if (row["kind"] != "new" or calls is None or layout is None or layout.body_size != size
+                        or sparse_digest != batch.get("sparse_ranges_sha256") or layout.evidence() != row["code_ranges"]):
+                    raise ValueError(f"{address} does not match the pinned sparse range export")
+            original = original_at(hunter, address, size, calls, data_relocations, layout)
+            original_bytes = layout.body(original) if layout else original
             switch_words = {table["word"] for table in switch_evidence}
-            if digest(original) != row["psp_body_sha256"] or (not calls and not address_independent(original, switch_words)):
+            if digest(original_bytes) != row["psp_body_sha256"] or (not calls and not address_independent(original, switch_words)):
                 raise ValueError(f"Original body or control flow mismatch at {address}")
             if row["kind"] == "powered-up":
                 prior = original_at(powered, row["powered_up_address"], size)
@@ -107,7 +119,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
             if data_relocations:
                 if row["kind"] != "new" or mapped is None or mapped.sha256 != batch.get("mapped_text_sha256"):
                     raise ValueError("This batch requires the pinned --mapped-text export for new C")
-                projection = mapped.project(int(address, 16), original)
+                projection = mapped.project(int(address, 16), original, layout)
                 if projection is None:
                     raise ValueError(f"Mapped operand verification failed at {address}")
                 projected_body, observed = projection
@@ -504,7 +516,7 @@ def describe_control_outcome(pc, outcome):
     return f"{pc * 4:02x}:destination {outcome:08x}"
 
 
-def check_direct_calls(library, direct_calls):
+def check_direct_calls(library, direct_calls, loaded_data=None):
     callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
 
@@ -598,12 +610,14 @@ def check_direct_calls(library, direct_calls):
                              for result in (0, 1))
         field_fixtures = FieldFixtures(directions, branch_input_words(call_instruction_profile(body)[0]),
                                       initial_tables, destinations)
+        image_fixtures = ImageTrials(loaded_data)
 
         def trials():
-            yield from ((index, None) for index in range(len(cases)))
-            yield from field_fixtures.supplemental(seen_branches)
+            yield from ((index, None, False) for index in range(len(cases)))
+            yield from ((index, field, False) for index, field in field_fixtures.supplemental(seen_branches))
+            yield from ((index, None, True) for index in image_fixtures.indices)
 
-        for index, field in trials():
+        for index, field, loaded in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
             extra = extra_arguments(inputs, index) if extended else ()
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in saved_registers)
@@ -627,10 +641,16 @@ def check_direct_calls(library, direct_calls):
                     if isinstance(seed, tuple):
                         value, mask, high = seed
                         fill = value if bool(at & mask) == high else 0
-                    return sum(memory.get((at + index) & MASK32,
-                                          ((at + index) >> 2 ^ 0x6E) & 255 if fill is None
-                                          else (fill >> (index * 8)) & 255)
-                               << (8 * index) for index in range(width))
+                    value = 0
+                    for lane in range(width):
+                        address_byte = (at + lane) & MASK32
+                        byte = memory.get(address_byte)
+                        if byte is None and loaded:
+                            byte = loaded_data.byte(address_byte)
+                        if byte is None:
+                            byte = ((at + lane) >> 2 ^ 0x6E) & 255 if fill is None else (fill >> (lane * 8)) & 255
+                        value |= byte << (8 * lane)
+                    return value
 
                 def write(at, width, value):
                     events.append(("write", at, width, value))
@@ -663,11 +683,14 @@ def check_direct_calls(library, direct_calls):
                                                 *hooks(expected_events), extra=extra, switches=switches)
             except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile, OutsideSwitchProfile):
                 continue
+            finally:
+                if field is None and not loaded:
+                    image_fixtures.observe(index, expected_events)
             if field is None:
                 field_fixtures.observe(index, decisions, seen_branches)
             new_call_witness = call_coverage.observe(expected_events)
             has_new_coverage = new_call_witness or bool(decisions - seen_branches)
-            if (supplemental or field is not None) and not has_new_coverage and tested >= 5:
+            if (supplemental or field is not None or loaded) and not has_new_coverage and tested >= 5:
                 continue
             if library is not None:
                 actual_events = []
@@ -695,7 +718,7 @@ def check_direct_calls(library, direct_calls):
             comparisons += 1
             tested += 1
             seen_branches.update(decisions)
-            if ((seed is not None or field is not None) and tested >= 5
+            if ((seed is not None or field is not None or loaded) and tested >= 5
                     and directions <= seen_branches and not call_coverage.missing()):
                 break
         missing_sites = call_coverage.missing()
@@ -1230,7 +1253,7 @@ def check_cop1(library, bodies):
     return comparisons, gaps
 
 
-def check_cop1_calls(library, bodies):
+def check_cop1_calls(library, bodies, loaded_data=None):
     class Memory(ctypes.Structure):
         _fields_ = [("context", ctypes.c_void_p), ("read", READ), ("write", WRITE)]
 
@@ -1341,12 +1364,14 @@ def check_cop1_calls(library, bodies):
         sp, ra = 0x210000, 0x08402588
         field_fixtures = FieldFixtures(required, (*boundary_words, *pool, *branch_input_words(words)),
                                       initial_tables, destinations)
+        image_fixtures = ImageTrials(loaded_data)
 
         def trials():
-            yield from ((index, None) for index in range(len(fixtures)))
-            yield from field_fixtures.supplemental(seen_branches)
+            yield from ((index, None, False) for index in range(len(fixtures)))
+            yield from ((index, field, False) for index, field in field_fixtures.supplemental(seen_branches))
+            yield from ((index, None, True) for index in image_fixtures.indices)
 
-        for i, field in trials():
+        for i, field, loaded in trials():
             incoming = fixtures[i]
             extra = extra_arguments(incoming, i) if extended else ()
             pointer = (INDIRECT_WITNESSES[(i - indirect_start) // 4]
@@ -1372,6 +1397,10 @@ def check_cop1_calls(library, bodies):
                 ordinal = 0
 
                 def initial_byte(at):
+                    if loaded:
+                        byte = loaded_data.byte(at)
+                        if byte is not None:
+                            return byte
                     if pointer is not None:
                         return (pointer >> (8 * (at & 3))) & 255
                     if switch_start <= i < switch_stop and (i - switch_start) % 2 == 0:
@@ -1424,6 +1453,9 @@ def check_cop1_calls(library, bodies):
             except (OutsideCop1Profile, OutsideDivisionProfile, OutsideIndirectProfile,
                     OutsideLoopProfile, OutsideSwitchProfile):
                 continue
+            finally:
+                if field is None and not loaded:
+                    image_fixtures.observe(i, expected_events)
             if field is None:
                 field_fixtures.observe(i, decisions, seen_branches)
             has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
@@ -1467,6 +1499,8 @@ def main():
     parser.add_argument("--hunter-x", required=True, type=Path)
     parser.add_argument("--powered-up", required=True, type=Path)
     parser.add_argument("--mapped-text", type=Path, help="Ghidra's loaded BOOT.BIN .text export.")
+    parser.add_argument("--sparse-ranges", type=Path, default=ROOT / "local/comparison/hunter-x-sparse-ranges.csv",
+                        help="Ghidra export with the owned ranges of noncontiguous functions.")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--cc", default="gcc")
     parser.add_argument("--record", action="store_true", help="Record a successful integration check.")
@@ -1484,17 +1518,19 @@ def main():
             raise ValueError(f"Batch identifier mismatch in {path}")
         batches.append(batch)
     mapped = MappedText(args.hunter_x, args.mapped_text, hunter) if args.mapped_text else None
+    loaded_data = LoadedData(args.hunter_x)
+    sparse_layouts, sparse_digest = read_sparse_ranges(args.sparse_ranges) if args.sparse_ranges.is_file() else ({}, None)
     library, originals, direct_calls, cop1, cop1_calls, data_pairs, count = check_integrated_batches(
-        args, hunter, powered, batches, mapped,
+        args, hunter, powered, batches, mapped, sparse_layouts, sparse_digest,
     )
     cases = check_literal_packets(library, originals)
     leaf_cases, branch_results = check_new_leaves(
         library, {symbol: body for symbol, body in originals.items()
                   if symbol not in direct_calls and symbol not in cop1 and symbol not in cop1_calls},
     )
-    call_cases, call_gaps = check_direct_calls(library, direct_calls)
+    call_cases, call_gaps = check_direct_calls(library, direct_calls, loaded_data)
     fp_cases, fp_gaps = check_cop1(library, cop1)
-    fp_call_cases, fp_call_gaps = check_cop1_calls(library, cop1_calls)
+    fp_call_cases, fp_call_gaps = check_cop1_calls(library, cop1_calls, loaded_data)
     uncovered = {name: gaps for name, gaps in branch_results.items() if gaps}
     if uncovered:
         raise ValueError(f"Missing branch-direction comparisons: {uncovered}")
