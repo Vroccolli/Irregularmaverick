@@ -24,10 +24,11 @@ class LoadedData:
             sections[name] = entry
 
         self.ranges = []
+        self.writable_ranges = []
         for name in (".rodata", ".data", ".cplinit", ".linkonce.d", ".bss"):
             if name not in sections:
                 continue
-            _, kind, _, address, offset, length, *_ = sections[name]
+            _, kind, flags, address, offset, length, *_ = sections[name]
             if kind not in (1, 8):
                 raise ValueError(f"{name} has an unexpected ELF section type")
             members = bytearray(length) if kind == 8 else bytearray(blob[offset:offset + length])
@@ -44,9 +45,14 @@ class LoadedData:
                     original, = struct.unpack_from("<I", members, relative)
                     struct.pack_into("<I", members, relative, (original + BASE + segments[target]) & 0xFFFFFFFF)
             self.ranges.append((BASE + address, BASE + address + length, bytes(members)))
+            if flags & 1:
+                self.writable_ranges.append((BASE + address, BASE + address + length))
 
     def contains(self, address):
         return any(start <= address < end for start, end, _ in self.ranges)
+
+    def writable(self, address, width):
+        return any(start <= address and address + width <= end for start, end in self.writable_ranges)
 
     def byte(self, address):
         for start, end, data in self.ranges:

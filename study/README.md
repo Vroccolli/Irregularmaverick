@@ -59,7 +59,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   full-width input constants assembled by adjacent PSP instructions.
   When those cases leave a branch outcome uncovered, the checker uses
   the operands observed in the original comparison to vary one input field
-  or one earlier mock return. It replays the same variation in C.
+  or register, or one earlier mock return. It can also vary a writable PSP
+  image field during the mock call when the original caller wrote the field
+  before the call and read it afterward. The checker replays each variation
+  in C.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
@@ -177,7 +180,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 109 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 110 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

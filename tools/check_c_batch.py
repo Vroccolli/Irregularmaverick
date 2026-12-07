@@ -528,6 +528,17 @@ def describe_control_outcome(pc, outcome):
     return f"{pc * 4:02x}:destination {outcome:08x}"
 
 
+ENTRY_REGISTERS = (2, 4, 5, 6, 7)
+
+
+def fixture_inputs(incoming, extra, floating=()):
+    return (*zip(ENTRY_REGISTERS, incoming), *enumerate(extra, 8), *enumerate(floating, 32))
+
+
+def replace_fixture_word(words, index, value):
+    return (*words[:index], value, *words[index + 1:])
+
+
 def check_direct_calls(library, direct_calls, loaded_data=None):
     callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
@@ -622,28 +633,47 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                                           (value, 0x1800, value, 0x2100, 0x3800))
                              for result in (0, 1))
         field_fixtures = FieldFixtures(directions, branch_input_words(call_instruction_profile(body)[0]),
-                                      initial_tables, destinations)
+                                      initial_tables, destinations, loaded_data.writable if loaded_data else None)
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
-            yield from ((index, None, False, None) for index in range(len(cases)))
-            yield from ((index, field, False, None) for index, field in field_fixtures.supplemental(seen_branches))
-            yield from ((index, None, False, result)
-                        for index, result in field_fixtures.supplemental(seen_branches, call_results=True))
-            yield from ((index, None, True, None) for index in image_fixtures.indices)
+            yield from ((index, None, False, None, None) for index in range(len(cases)))
+            yield from ((index, field, False, None, None)
+                        for index, field in field_fixtures.supplemental(seen_branches))
+            yield from ((index, None, False, result, None)
+                        for index, result in field_fixtures.supplemental(seen_branches, mode="returns"))
+            yield from ((index, None, False, None, entry)
+                        for index, entry in field_fixtures.supplemental(seen_branches, limit=96, mode="entry"))
+            yield from ((index, None, True, None, None) for index in image_fixtures.indices)
+            yield from ((index, None, False, result, None)
+                        for index, result in field_fixtures.supplemental(seen_branches, limit=96, mode="derived-returns"))
+            yield from ((index, None, False, None, entry)
+                        for index, entry in field_fixtures.supplemental(seen_branches, limit=96, mode="derived-entry"))
+            yield from ((index, field, False, None, None)
+                        for index, field in field_fixtures.supplemental(seen_branches, limit=96, mode="observed-fields"))
+            yield from ((index, field, False, None, None)
+                        for index, field in field_fixtures.supplemental(seen_branches, mode="derived-fields"))
+            yield from ((index, field, False, None, None)
+                        for index, field in field_fixtures.supplemental(seen_branches, mode="call-fields"))
 
-        for index, field, loaded, return_override in trials():
+        for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
             extra = extra_arguments(inputs, index) if extended else ()
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in saved_registers)
+            if entry is not None:
+                register, value = entry
+                if register < 8:
+                    inputs = replace_fixture_word(inputs, ENTRY_REGISTERS.index(register), value)
+                else:
+                    extra = replace_fixture_word(extra, register - 8, value)
 
-            def hooks(events):
+            def hooks(events, trace=None):
                 memory = {
                     (inputs[1] + offset + index) & MASK32: byte
                     for offset, width, value in fields
                     for index, byte in enumerate(value.to_bytes(width, "little"))
                 }
-                if field is not None:
+                if field is not None and len(field) == 3:
                     address, width, value = field
                     memory.update(((address + k) & MASK32, byte)
                                   for k, byte in enumerate(value.to_bytes(width, "little")))
@@ -665,6 +695,8 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                         if byte is None:
                             byte = ((at + lane) >> 2 ^ 0x6E) & 255 if fill is None else (fill >> (lane * 8)) & 255
                         value |= byte << (8 * lane)
+                    if trace is not None:
+                        trace.load(at, width, value)
                     return value
 
                 def write(at, width, value):
@@ -679,6 +711,8 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                     value = (result + ordinal * 0x01000001) & MASK32
                     ordinal += 1
                     write(0x41000000 + (target & 0xFFFF), 4, value)
+                    if field is not None and len(field) == 4 and field[3] == ordinal - 1:
+                        write(*field[:3])
                     returned = return_override[2] if return_override and return_override[:2] == (ordinal - 1, 2) else value
                     if context:
                         outputs = {
@@ -687,17 +721,20 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                             for reg in volatile
                         }
                         outputs[2] = returned
+                        if return_override and return_override[0] == ordinal - 1:
+                            outputs[return_override[1]] = return_override[2]
                         return outputs
                     return returned
 
                 return read, write, call
 
             expected_events = []
-            baseline = field is None and not loaded and return_override is None
-            decisions = BranchTrace(expected_events) if baseline else set()
+            baseline = field is None and not loaded and return_override is None and entry is None
+            decisions = BranchTrace(expected_events, fixture_inputs(inputs, extra)) if baseline else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
-                                                *hooks(expected_events), extra=extra, switches=switches)
+                                                *hooks(expected_events, decisions if baseline and directions else None),
+                                                extra=extra, switches=switches)
             except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile, OutsideSwitchProfile):
                 continue
             finally:
@@ -1397,17 +1434,30 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                           *(value << 16 for value in small_constants))
         sp, ra = 0x210000, 0x08402588
         field_fixtures = FieldFixtures(required, (*boundary_words, *pool, *branch_input_words(words)),
-                                      initial_tables, destinations)
+                                      initial_tables, destinations, loaded_data.writable if loaded_data else None)
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
-            yield from ((index, None, False, None) for index in range(len(fixtures)))
-            yield from ((index, field, False, None) for index, field in field_fixtures.supplemental(seen_branches))
-            yield from ((index, None, False, result)
-                        for index, result in field_fixtures.supplemental(seen_branches, call_results=True))
-            yield from ((index, None, True, None) for index in image_fixtures.indices)
+            yield from ((index, None, False, None, None) for index in range(len(fixtures)))
+            yield from ((index, field, False, None, None)
+                        for index, field in field_fixtures.supplemental(seen_branches))
+            yield from ((index, None, False, result, None)
+                        for index, result in field_fixtures.supplemental(seen_branches, mode="returns"))
+            yield from ((index, None, False, None, entry)
+                        for index, entry in field_fixtures.supplemental(seen_branches, limit=96, mode="entry"))
+            yield from ((index, None, True, None, None) for index in image_fixtures.indices)
+            yield from ((index, None, False, result, None)
+                        for index, result in field_fixtures.supplemental(seen_branches, limit=96, mode="derived-returns"))
+            yield from ((index, None, False, None, entry)
+                        for index, entry in field_fixtures.supplemental(seen_branches, limit=96, mode="derived-entry"))
+            yield from ((index, field, False, None, None)
+                        for index, field in field_fixtures.supplemental(seen_branches, limit=96, mode="observed-fields"))
+            yield from ((index, field, False, None, None)
+                        for index, field in field_fixtures.supplemental(seen_branches, mode="derived-fields"))
+            yield from ((index, field, False, None, None)
+                        for index, field in field_fixtures.supplemental(seen_branches, mode="call-fields"))
 
-        for i, field, loaded, return_override in trials():
+        for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
             extra = extra_arguments(incoming, i) if extended else ()
             pointer = (INDIRECT_WITNESSES[(i - indirect_start) // 4]
@@ -1421,11 +1471,19 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             if boundary is not None:
                 available_float = (boundary, boundary, boundary, *pool)
             fprs = tuple(available_float[(i + lane * 3) % len(available_float)] for lane in range(32))
+            if entry is not None:
+                register, value = entry
+                if register >= 32:
+                    fprs = replace_fixture_word(fprs, register - 32, value)
+                elif register < 8:
+                    incoming = replace_fixture_word(incoming, ENTRY_REGISTERS.index(register), value)
+                else:
+                    extra = replace_fixture_word(extra, register - 8, value)
             initial_condition = i & 1
             result = pointer if pointer is not None else gpr_pool[(i // 5 if alternate else i) % len(gpr_pool)]
-            def hooks(events):
+            def hooks(events, trace=None):
                 memory = {}
-                if field is not None:
+                if field is not None and len(field) == 3:
                     address, width, value = field
                     memory.update(((address + k) & MASK32, byte)
                                   for k, byte in enumerate(value.to_bytes(width, "little")))
@@ -1456,8 +1514,11 @@ def check_cop1_calls(library, bodies, loaded_data=None):
 
                 def read(at, width):
                     events.append(("read", at, width))
-                    return sum(memory.get((at + k) & MASK32, initial_byte((at + k) & MASK32))
-                               << (8 * k) for k in range(width))
+                    value = sum(memory.get((at + k) & MASK32, initial_byte((at + k) & MASK32))
+                                << (8 * k) for k in range(width))
+                    if trace is not None:
+                        trace.load(at, width, value)
+                    return value
 
                 def write(at, width, value):
                     events.append(("write", at, width, value))
@@ -1469,6 +1530,8 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                     events.append(("call", target, link, stack, tuple(args), tuple(floating), condition))
                     value = override_value if ordinal == override_at else result
                     write(0x41000000 + (target & 65535), 4, value)
+                    if field is not None and len(field) == 4 and field[3] == ordinal:
+                        write(*field[:3])
                     integer = {reg: gpr_pool[(i + k + ordinal) % len(gpr_pool)]
                                for k, reg in enumerate(volatile)}
                     integer[2] = value
@@ -1477,8 +1540,8 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                                    for lane in range(20))
                     if return_override and return_override[0] == ordinal:
                         _, register, override_word = return_override
-                        if register == 2:
-                            integer[2] = override_word
+                        if register < 32:
+                            integer[register] = override_word
                         else:
                             lane = register - 32
                             floats = (*floats[:lane], override_word, *floats[lane + 1:])
@@ -1488,11 +1551,12 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                 return read, write, call
 
             expected_events = []
-            baseline = field is None and not loaded and return_override is None
-            decisions = BranchTrace(expected_events) if baseline else set()
+            baseline = field is None and not loaded and return_override is None and entry is None
+            decisions = BranchTrace(expected_events, fixture_inputs(incoming, extra, fprs)) if baseline else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
-                                                *hooks(expected_events), floating=(fprs, initial_condition),
+                                                *hooks(expected_events, decisions if baseline and required else None),
+                                                floating=(fprs, initial_condition),
                                                 extra=extra, switches=switches)
             except (OutsideCop1Profile, OutsideDivisionProfile, OutsideIndirectProfile,
                     OutsideLoopProfile, OutsideSwitchProfile):

@@ -195,7 +195,6 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
 
     selected = []
     skipped = 0
-    dirty = False
     for start in range(0, len(wrappers), 48):
         if len(selected) == count:
             break
@@ -216,7 +215,13 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
             group.append((candidate, key))
         if tasks:
             cache.update(zip(tasks, screen(list(tasks.values()), loaded_data), strict=True))
-            dirty = True
+            if cache_path is not None:
+                temporary = cache_path.with_suffix(".tmp")
+                try:
+                    temporary.write_text(json.dumps({"version": version, "results": cache}), encoding="utf-8")
+                    temporary.replace(cache_path)
+                except OSError:
+                    pass
         for candidate, key in group:
             if len(selected) == count:
                 break
@@ -224,11 +229,6 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
                 skipped += 1
                 continue
             selected.append(candidate)
-    if dirty and cache_path is not None:
-        try:
-            cache_path.write_text(json.dumps({"version": version, "results": cache}), encoding="utf-8")
-        except OSError:
-            pass
     if skipped:
         print(f"Deferred {skipped} candidates whose original call or branch paths need more fixtures")
     return selected
