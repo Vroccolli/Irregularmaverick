@@ -79,9 +79,13 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
             if entry["psp_import_stub"] != "false" or int(entry["body_bytes"]) != size:
                 raise ValueError(f"{address} does not match the main-game index")
             calls = [row["direct_call"]] if "direct_call" in row else row.get("direct_calls")
+            if row.get("framed_leaf"):
+                if calls is not None or not row.get("call_register_context"):
+                    raise ValueError(f"{address} has inconsistent framed leaf evidence")
+                calls = []
             data_relocations = row.get("data_relocations", ())
             original = original_at(hunter, address, size, calls, data_relocations)
-            if digest(original) != row["psp_body_sha256"] or (calls is None and not address_independent(original)):
+            if digest(original) != row["psp_body_sha256"] or (not calls and not address_independent(original)):
                 raise ValueError(f"Original body or control flow mismatch at {address}")
             if row["kind"] == "powered-up":
                 prior = original_at(powered, row["powered_up_address"], size)

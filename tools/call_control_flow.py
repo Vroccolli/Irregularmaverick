@@ -16,11 +16,12 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     translate = translate_cop1 if floating else translate_run
     branches = {pc: pc + 1 + immediate_signed(words[pc] & 65535)
                 for pc in range(1, restore_start) if branch_match(words[pc])}
-    if not branches or max(saves) >= min(branches):
+    last_save = max(saves, default=0)
+    if not branches or last_save >= min(branches):
         return None
     controls = set(saves) | set(calls) | branches.keys() | {restore_start}
     delays = {pc + 1 for pc in (*calls, *branches)}
-    if controls & delays or any(not max(saves) < target <= restore_start or target in delays
+    if controls & delays or any(not last_save < target <= restore_start or target in delays
                                 for target in branches.values()):
         return None
     saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg != 31}
@@ -39,6 +40,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     statements = [
         "const mhx_memory *memory = &environment->memory;",
         f"uint32_t sp = {context}base.sp - {frame}u;",
+        *(("(void)memory;", "(void)sp;") if not calls else ()),
         "uint32_t gpr[32] = {",
         *(f"    [{reg}] = {value}," for reg, value in parameters.items()),
         "};",
