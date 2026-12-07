@@ -15,17 +15,21 @@ game. Download the HTML and open it locally to inspect and filter the map.
   translation units and their headers are pinned against the recorded
   PoweredRock Git commit. The C keeps its upstream symbol, and the manifest
   maps that symbol to the Maverick Hunter X address.
-- **New C.** Straight-line leaf implementations cover the incoming argument
+- **New C.** Leaf implementations cover the incoming argument
   and return values and the ordered, width-specific memory operations. The
   selected routines include field reads, field writes, and read-add-write
   operations. The comparison runs the PSP words and the compiled C on the
   same fixtures, including unsigned wraparound. It checks the resulting
-  return value and the ordered memory trace.
+  return value and the ordered memory trace. Selected forward integer branches
+  have explicit C conditions. Normal delay slots run on both paths, and
+  branch-likely slots run only when the branch is taken. Branch fixtures
+  vary inputs and memory independently. The batch gate requires every
+  condition to take both directions in at least one original-vs-C comparison.
 - **Integration.** After a full batch is present, the checker compares original
   bodies and source pins, links the current and prior batches with strict
   compiler warnings and unresolved symbols treated as errors, and resolves
   every registered C symbol. The bounded tests include two reused packet
-  writers at three starting addresses and five fixtures per newly
+  writers at three starting addresses and at least five fixtures per newly
   reconstructed leaf. The checker records the actual counts in each receipt.
 
 The linked library is a host-side study artifact. The original guest calling
@@ -56,7 +60,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 5 --output-dir ./local/build --cc $gcc --record
+    --through 6 --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

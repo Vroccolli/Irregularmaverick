@@ -1,4 +1,4 @@
-"""Reconstruct selected straight-line Allegrex leaves as bounded C studies."""
+"""Reconstruct selected Allegrex leaves as bounded C studies."""
 
 import re
 import struct
@@ -177,15 +177,11 @@ def immediate_expression(word, values):
     return None
 
 
-def reconstruct_straight_line(body):
-    words = [word for word, in struct.iter_unpack("<I", body)]
-    if len(words) > 24 or words.pop(-2) != 0x03E00008:
-        return None
-    values = REGISTERS.copy()
+def translate_run(words, values):
     statements = []
     declarations = []
     called_memory = stored = False
-    for position, word in enumerate(words, 1):
+    for position, word in words:
         if word == 0:
             continue
         opcode, rs, rt, _, immediate = decode(word)
@@ -215,19 +211,128 @@ def reconstruct_straight_line(body):
         values[dest] = var
         declarations.append((len(statements), var))
         statements.append(f"uint32_t {var} = {expression};")
-    if not stored and values[2] == REGISTERS[2]:
-        return None
-    statements.append(f"return {values[2]};")
+    return statements, declarations, called_memory, stored
+
+
+def keep_used(statements, declarations):
     for position, var in reversed(declarations):
         if not any(re.search(rf"\b{var}\b", statement) for statement in statements[position + 1:]):
             statements.insert(position + 1, f"(void){var};")
+
+
+def reconstruct_straight_line(body):
+    words = [word for word, in struct.iter_unpack("<I", body)]
+    if len(words) > 24 or words.pop(-2) != 0x03E00008:
+        return None
+    values = REGISTERS.copy()
+    run = translate_run(enumerate(words, 1), values)
+    if not run:
+        return None
+    statements, declarations, called_memory, stored = run
+    if not stored and values[2] == REGISTERS[2]:
+        return None
+    statements.append(f"return {values[2]};")
+    keep_used(statements, declarations)
     if not called_memory:
         statements.insert(0, "(void)memory;")
     return tuple(statements)
 
 
+def is_branch(word):
+    opcode, _, rt, _, _ = decode(word)
+    return opcode in (4, 5, 6, 7, 20, 21, 22, 23) or (opcode == 1 and rt in (0, 1, 2, 3))
+
+
+def branch_condition(word, values):
+    opcode, rs, rt, _, immediate = decode(word)
+    if rs not in values:
+        return None
+    left = values[rs]
+    if opcode in (4, 5, 20, 21) and rt in values:
+        comparison = "==" if opcode in (4, 20) else "!="
+        condition = f"{left} {comparison} {values[rt]}"
+    elif opcode in (6, 7, 22, 23) and rt == 0:
+        comparison = "<=" if opcode in (6, 22) else ">"
+        condition = f"({left} ^ 0x80000000u) {comparison} 0x80000000u"
+    elif opcode == 1 and rt in (0, 1, 2, 3):
+        comparison = "<" if rt % 2 == 0 else ">="
+        condition = f"({left} ^ 0x80000000u) {comparison} 0x80000000u"
+    else:
+        return None
+    likely = opcode in (20, 21, 22, 23) or (opcode == 1 and rt in (2, 3))
+    return condition, immediate_signed(immediate), likely
+
+
+def translate_path(words, start, values, pending_slot=None):
+    control = next(
+        (i for i in range(start, len(words)) if words[i] == 0x03E00008 or is_branch(words[i])),
+        len(words),
+    )
+    if control >= len(words) - 1:
+        return None
+    prefix = [(i + 1, words[i]) for i in range(start, control)]
+    if pending_slot is not None:
+        prefix.insert(0, (pending_slot + 1, words[pending_slot]))
+    run = translate_run(prefix, values)
+    if not run:
+        return None
+    statements, declarations, _, _ = run
+    word = words[control]
+
+    if word == 0x03E00008:
+        delay = translate_run([(control + 2, words[control + 1])], values)
+        if not delay:
+            return None
+        offset = len(statements)
+        statements.extend(delay[0])
+        declarations.extend((offset + position, var) for position, var in delay[1])
+        statements.append(f"return {values[2]};")
+    else:
+        decoded = branch_condition(word, values)
+        if not decoded:
+            return None
+        condition, displacement, likely = decoded
+        target = control + 1 + displacement
+        if not control + 1 < target < len(words):
+            return None
+        name = f"take_branch_{control + 1}"
+        statements.append(f"int {name} = {condition};")
+        # A normal delay slot always executes, using the pre-delay branch decision.
+        if not likely:
+            delay = translate_run([(control + 2, words[control + 1])], values)
+            if not delay:
+                return None
+            offset = len(statements)
+            statements.extend(delay[0])
+            declarations.extend((offset + position, var) for position, var in delay[1])
+        taken = translate_path(words, target, values.copy(), control + 1 if likely else None)
+        fallthrough = translate_path(words, control + 2, values.copy())
+        if not taken or not fallthrough:
+            return None
+        statements.extend([
+            f"if ({name}) {{",
+            *("    " + statement for statement in taken),
+            "}",
+            *fallthrough,
+        ])
+    keep_used(statements, declarations)
+    return statements
+
+
+def reconstruct_branched(body):
+    words = [word for word, in struct.iter_unpack("<I", body)]
+    if len(words) > 32 or not 1 <= sum(is_branch(word) for word in words) <= 3:
+        return None
+    statements = translate_path(words, 0, REGISTERS.copy())
+    if not statements:
+        return None
+    if not any("memory->" in statement for statement in statements):
+        statements.insert(0, "(void)memory;")
+    return tuple(statements)
+
+
 def reconstruct(body):
-    return reconstruct_simple(body) or reconstruct_straight_line(body)
+    return reconstruct_simple(body) or reconstruct_straight_line(body) or reconstruct_branched(body)
 
 
 def candidate_source(rows):

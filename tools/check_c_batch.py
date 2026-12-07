@@ -79,15 +79,13 @@ READ = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctype
 MASK32 = 0xFFFFFFFF
 
 
-def original_leaf(body, inputs, read, write):
+def original_leaf(body, inputs, read, write, decisions):
     instructions = [word for word, in struct.iter_unpack("<I", body)]
-    if instructions.pop(-2) != 0x03E00008:
-        raise ValueError("Expected JR ra with an owned delay slot")
     registers = [0] * 32
     registers[2], registers[4:8] = inputs[0], inputs[1:]
-    for word in instructions:
+    def execute(word):
         if word == 0:
-            continue
+            return
         opcode, rs, rt, rd = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 11 & 31
         left, right = registers[rs], registers[rt]
         immediate, signed = word & 65535, struct.unpack("<h", struct.pack("<H", word & 65535))[0]
@@ -100,7 +98,7 @@ def original_leaf(body, inputs, read, write):
         elif opcode in (40, 41, 43):
             width = {40: 1, 41: 2, 43: 4}[opcode]
             write(address, width, right % (1 << (width * 8)))
-            continue
+            return
         elif opcode == 9:
             value = left + signed
         elif opcode == 10:
@@ -132,7 +130,75 @@ def original_leaf(body, inputs, read, write):
             raise ValueError(f"Unknown original leaf instruction {word:08x}")
         if destination:
             registers[destination] = value & MASK32
-    return registers[2]
+
+    pc = 0
+    for _ in instructions:
+        word = instructions[pc]
+        if word == 0x03E00008:
+            execute(instructions[pc + 1])
+            return registers[2]
+        op = word >> 26
+        rs, rt = (word >> 21) & 31, (word >> 16) & 31
+        left, right = registers[rs], registers[rt]
+        signed = left if left < 0x80000000 else left - 0x100000000
+        if op in (4, 20):
+            taken = left == right
+        elif op in (5, 21):
+            taken = left != right
+        elif op in (6, 22):
+            taken = signed <= 0
+        elif op in (7, 23):
+            taken = signed > 0
+        elif op == 1 and rt in (0, 1, 2, 3):
+            taken = (signed < 0) if rt in (0, 2) else (signed >= 0)
+        else:
+            execute(word)
+            pc += 1
+            continue
+        decisions.add((pc, taken))
+        if taken or not (op >= 20 or (op == 1 and rt in (2, 3))):
+            execute(instructions[pc + 1])
+        delta = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
+        following = pc + (1 + delta if taken else 2)
+        if not pc + 1 < following < len(instructions):
+            raise ValueError("Original leaf produced a non-forward or out-of-range jump")
+        pc = following
+    raise ValueError("Original leaf exited without an owned return")
+
+
+def branch_fixture_values(original):
+    words = [word for word, in struct.iter_unpack("<I", original)]
+    branches = {i for i, word in enumerate(words) if word >> 26 in (1, 4, 5, 6, 7, 20, 21, 22, 23)}
+    if not branches:
+        return branches, ()
+    seeds = set(range(33)) | {1 << shift for shift in range(32)}
+    seeds |= {MASK32, 0x7fffffff, 0x80000000, 0x80000001, 0xffff, 0xfffe, 0x7fff, 0x7f, 0xff}
+    for word in words:
+        if word >> 26 in (9, 10, 11, 12, 13, 14, 15):
+            immediate = word & 65535
+            if word >> 26 == 15:
+                immediate <<= 16
+            seeds.update((immediate, (immediate - 1) & MASK32, (immediate + 1) & MASK32))
+    cases = []
+    for seed in sorted(seeds):
+        cases.extend((
+            ((0x16573892, seed, seed, seed, seed), seed, True),
+            ((0xA9E7153B, 0x1800, seed, seed ^ 1, 0), seed, True),
+        ))
+    return branches, cases
+
+
+BRANCH_MEMORY_CASES = {
+    # Distinct consecutive bytes must disagree or agree independently.
+    "mhx_08929fe8": (((0, 4, 0x334B5043),), ((0, 4, 0x333F5043),)),
+    "mhx_08840a00": (((108, 1, 1), (1026, 2, 0)),
+                     ((108, 1, 1), (1026, 2, 0x0100))),
+    "mhx_08840ac0": (((36, 2, 0x0F01),),),
+    # Index one is within bounds. The table address plus the 0xf0 stride wraps to zero.
+    "mhx_08963ea4": (((104, 2, 4), (124, 4, 0xFFFFFF10)),),
+    "mhx_08963e5c": (((104, 2, 4), (124, 4, 0xFFFFFF10)),),
+    "mhx_08963d88": (((106, 2, 2), (144, 4, 0)),),
+}
 
 
 def check_new_leaves(library, originals):
@@ -150,21 +216,34 @@ def check_new_leaves(library, originals):
         ((0x70000001, 0x0, 0xFFFFFFFC, 0x7780, 0x888C), 0x7FFF7F7F),
     )
     cases = 0
+    branch_results = {}
     for symbol, original in originals.items():
         if not symbol.startswith("mhx_"):
             continue
         function = getattr(library, symbol)
         function.argtypes = [ctypes.POINTER(Memory), ctypes.POINTER(Inputs)]
         function.restype = ctypes.c_uint32
-        for inputs, word in fixtures:
+        branches, branch_cases = branch_fixture_values(original)
+        decisions = set()
+        all_directions = {(pc, condition) for pc in branches for condition in (False, True)}
+        baseline_cases = [(*case, False, ()) for case in fixtures]
+        targeted_cases = [((0x89ABCDEF, 0x1800, 1, 0x20, 0x30), 0, False, fields)
+                          for fields in BRANCH_MEMORY_CASES.get(symbol, ())]
+        cases_to_check = baseline_cases + targeted_cases + [(*case, ()) for case in branch_cases]
+        for inputs, word, uniform, fields in cases_to_check:
             def memory_hooks(events):
-                memory = {}
+                memory = {
+                    (inputs[1] + offset + index) & MASK32: byte
+                    for offset, width, value in fields
+                    for index, byte in enumerate(value.to_bytes(width, "little"))
+                }
 
                 def read(address, width):
                     events.append(("read", address, width))
+                    fill = word if uniform else word ^ (address >> 4) * 0x01010101
                     return sum(
                         memory.get((address + index) & MASK32,
-                                   ((word >> (8 * ((address + index) % 4))) ^ (address >> 4)) & 255)
+                                   (fill >> (8 * (index if uniform else (address + index) % 4))) & 255)
                         << (8 * index)
                         for index in range(width)
                     )
@@ -177,7 +256,7 @@ def check_new_leaves(library, originals):
                 return read, write
 
             expected_events = []
-            expected = original_leaf(original, inputs, *memory_hooks(expected_events))
+            expected = original_leaf(original, inputs, *memory_hooks(expected_events), decisions)
             actual_events = []
             read, write = memory_hooks(actual_events)
             memory = Memory(0, READ(lambda _, address, width: read(address, width)),
@@ -187,7 +266,14 @@ def check_new_leaves(library, originals):
             if actual != expected or actual_events != expected_events:
                 raise ValueError(f"Leaf behavior diverged for {symbol}, inputs {inputs}")
             cases += 1
-    return cases
+            if uniform and decisions == all_directions:
+                break
+        if branches:
+            branch_results[symbol] = [
+                f"{pc * 4:02x}:{'taken' if direction else 'fallthrough'}"
+                for pc, direction in sorted(all_directions - decisions)
+            ]
+    return cases, branch_results
 
 
 def check_literal_packets(library, originals):
@@ -263,7 +349,10 @@ def main():
         batches.append(batch)
     library, originals, count = check_integrated_batches(args, hunter, powered, batches)
     cases = check_literal_packets(library, originals)
-    leaf_cases = check_new_leaves(library, originals)
+    leaf_cases, branch_results = check_new_leaves(library, originals)
+    uncovered = {name: gaps for name, gaps in branch_results.items() if gaps}
+    if uncovered:
+        raise ValueError(f"Missing branch-direction comparisons: {uncovered}")
     if args.record:
         version = subprocess.check_output([args.cc, "--version"], text=True).splitlines()[0]
         result = {
@@ -271,6 +360,8 @@ def main():
             "functions_linked": count,
             "packet_behavior_cases": cases,
             "leaf_behavior_cases": leaf_cases,
+            "branch_directions_uncovered": uncovered,
+            "branched_functions_compared": len(branch_results),
             "compiler": version,
             "batch_sha256": {
                 f"batch-{number:03}.json": digest(
@@ -281,7 +372,9 @@ def main():
         }
         receipt = ROOT / "study" / f"check-{args.through:03}.json"
         receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8", newline="\n")
-    print(f"PASS: {count} pinned C studies linked; {cases} packet and {leaf_cases} leaf behavior cases")
+    complete_branches = sum(not gaps for gaps in branch_results.values())
+    print(f"PASS: {count} pinned C studies linked; {cases} packet and {leaf_cases} leaf behavior cases; "
+          f"both directions checked for every branch in {complete_branches}/{len(branch_results)} functions")
 
 
 if __name__ == "__main__":

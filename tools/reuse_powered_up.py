@@ -11,7 +11,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from compare_builds import BASE, psp_text
-from leaf_studies import HEADER, candidate_source, reconstruct_simple, reconstruct_straight_line
+from leaf_studies import (
+    HEADER, candidate_source, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,15 +112,16 @@ def exact_candidates(hunter, powered, committed):
 
 def novel_candidates(hunter, excluded):
     for body, rows in hunter.items():
-        if not 8 <= len(body) <= 96:
+        if not 8 <= len(body) <= 128:
             continue
         simple = reconstruct_simple(body)
-        statements = simple or reconstruct_straight_line(body)
+        straight = simple or reconstruct_straight_line(body)
+        statements = straight or reconstruct_branched(body)
         if statements:
             for entry, clean in rows:
                 address = f"{entry:08x}"
                 if clean and address not in excluded:
-                    priority = 0 if simple else (1 if len(body) <= 24 else 2)
+                    priority = 0 if simple else (1 if len(body) <= 24 else 2) if straight else 3
                     yield address, body, statements, priority
 
 
