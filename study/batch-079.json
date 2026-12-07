@@ -1,0 +1,3262 @@
+{
+  "batch": 79,
+  "powered_rock_commit": "460c666922eb70003e5b84a2c2abb18af7ccc9b8",
+  "hunter_x_elf_sha256": "b09b44b822b3159a3cfbe320e9556428f1e525b16497f6e7767b34e84134868a",
+  "powered_up_elf_sha256": "fa6fcb100ca8f626d76963402d8a30865c2387138a5e0d9eef5baf36b5ce2a2f",
+  "files_sha256": {
+    "src/mhx/leaf.h": "54733e0b9cd3a8bc5f65376b5ebe11af6d964835c3b1298eceb732742263cbbc",
+    "src/mhx/call_leaf.h": "cb692733a2947d6c92809510f349395f52941a87f4a6360c930b01e3a342840f",
+    "src/mhx/call-batch-079.c": "dddb174aadf8915ea09ad88550b2af96d0cbda7397c4cb032f80d81dd100762d",
+    "src/mhx/call_context.h": "c8d2805d63d0ae8ae8eb2c23438cc064e86ed9d5f60a279247940c4799e35a47",
+    "src/mhx/cop1.h": "b90fe6b80a1c2d3268a899879f4e724f87458d0c2219e77c45d75d941c320305",
+    "src/mhx/cop1_call.h": "9c705d459f96b6f0c2af4ca826814c6a3529aa051c81ad38f1641b93ed680748"
+  },
+  "functions": [
+    {
+      "hunter_x_address": "08950874",
+      "kind": "new",
+      "symbol": "mhx_08950874",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 628,
+      "psp_body_sha256": "e0f233e9e71034f2cf274eae0ed1f0f927b6a6707e8880ec4937883b883c418b",
+      "direct_calls": [
+        {
+          "word": 15,
+          "type": 4,
+          "target": "0894d068"
+        },
+        {
+          "word": 28,
+          "type": 4,
+          "target": "0895d1b8"
+        },
+        {
+          "word": 89,
+          "type": 4,
+          "target": "08805afc"
+        },
+        {
+          "word": 118,
+          "type": 4,
+          "target": "08921c68"
+        },
+        {
+          "word": 121,
+          "type": 4,
+          "target": "088052c8"
+        },
+        {
+          "word": 126,
+          "type": 4,
+          "target": "088074ac"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 17,
+          "lo_word": 22,
+          "target_segment": 1,
+          "address": "08a27840"
+        },
+        {
+          "hi_word": 25,
+          "lo_word": 29,
+          "target_segment": 1,
+          "address": "08a31080"
+        },
+        {
+          "hi_word": 111,
+          "lo_word": 119,
+          "target_segment": 1,
+          "address": "08a32360"
+        },
+        {
+          "hi_word": 128,
+          "lo_word": 129,
+          "target_segment": 0,
+          "address": "089ceea8"
+        }
+      ],
+      "projected_body_sha256": "61b949f8c06394898b401e7915ba12c00441a8415c89bd705548cf4e1f6b501b"
+    },
+    {
+      "hunter_x_address": "08864f50",
+      "kind": "new",
+      "symbol": "mhx_08864f50",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 516,
+      "psp_body_sha256": "baad6dd04cf1f5ed315c80957debb962d42f702bbb8a212e6aaec46c3f8d63e8",
+      "direct_calls": [
+        {
+          "word": 52,
+          "type": 4,
+          "target": "0880da90"
+        },
+        {
+          "word": 64,
+          "type": 4,
+          "target": "0880dc3c"
+        },
+        {
+          "word": 81,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 105,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 114,
+          "type": 4,
+          "target": "0895b234"
+        },
+        {
+          "word": 116,
+          "type": 4,
+          "target": "088073cc"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 67,
+          "lo_word": 69,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "0aa34d54c95126827b71e5475894b13bafe2cfd0e6fcdba07cf33fb02ea3e515"
+    },
+    {
+      "hunter_x_address": "08876c50",
+      "kind": "new",
+      "symbol": "mhx_08876c50",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 512,
+      "psp_body_sha256": "3fc7aa68b9d32ebc2ef9b1969969a462fc88a999abdc225dc1d9fd6f88dc4b99",
+      "direct_calls": [
+        {
+          "word": 30,
+          "type": 4,
+          "target": "0880da90"
+        },
+        {
+          "word": 46,
+          "type": 4,
+          "target": "0880dbfc"
+        },
+        {
+          "word": 73,
+          "type": 4,
+          "target": "08806918"
+        },
+        {
+          "word": 75,
+          "type": 4,
+          "target": "08806dd4"
+        },
+        {
+          "word": 81,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 83,
+          "type": 4,
+          "target": "08807100"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 63,
+          "lo_word": 65,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "04e6ed16c00344c190390c8755df2be3251e00f68d1bc6f8d4ef89035c36fd0e"
+    },
+    {
+      "hunter_x_address": "08896488",
+      "kind": "new",
+      "symbol": "mhx_08896488",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 424,
+      "psp_body_sha256": "d8280a2dd961cacf09383f7c24c8d1d3bbcb5cb14539bc5473a7367d598dd8aa",
+      "direct_calls": [
+        {
+          "word": 30,
+          "type": 4,
+          "target": "0880da5c"
+        },
+        {
+          "word": 40,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 56,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 80,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 89,
+          "type": 4,
+          "target": "0895b234"
+        },
+        {
+          "word": 91,
+          "type": 4,
+          "target": "088073cc"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 44,
+          "lo_word": 46,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "8a3eb00f746c901117d2f73be6a52e297dcdcc02c7baed6e35f77cd6569eb070"
+    },
+    {
+      "hunter_x_address": "08874b40",
+      "kind": "new",
+      "symbol": "mhx_08874b40",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 400,
+      "psp_body_sha256": "0257221033567e67f2d56f1ee60b7b0aad1c5288cb2716614a6eecfc11a59346",
+      "direct_calls": [
+        {
+          "word": 40,
+          "type": 4,
+          "target": "0880dbfc"
+        },
+        {
+          "word": 55,
+          "type": 4,
+          "target": "0880dbfc"
+        },
+        {
+          "word": 76,
+          "type": 4,
+          "target": "08806918"
+        },
+        {
+          "word": 78,
+          "type": 4,
+          "target": "08806dd4"
+        },
+        {
+          "word": 84,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 86,
+          "type": 4,
+          "target": "08807100"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 65,
+          "lo_word": 67,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "e33b3a32a648308aa65aa1c72af27fc83cee64077ba9bc927cfa7d1e7ea7d3b1"
+    },
+    {
+      "hunter_x_address": "088ac974",
+      "kind": "new",
+      "symbol": "mhx_088ac974",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 396,
+      "psp_body_sha256": "d31b84c44c2d00e568d5d9181d3696bec6c4520b69ac0c33123e27f36ab4a75c",
+      "direct_calls": [
+        {
+          "word": 17,
+          "type": 4,
+          "target": "088078bc"
+        },
+        {
+          "word": 23,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 69,
+          "type": 4,
+          "target": "088a989c"
+        },
+        {
+          "word": 71,
+          "type": 4,
+          "target": "088078bc"
+        },
+        {
+          "word": 78,
+          "type": 4,
+          "target": "0894dd34"
+        },
+        {
+          "word": 93,
+          "type": 4,
+          "target": "08804544"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 28,
+          "lo_word": 29,
+          "target_segment": 1,
+          "address": "089ef680"
+        },
+        {
+          "hi_word": 80,
+          "lo_word": 82,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "c8c671dbd5047ff21771e35fd70312a65fadbfe0678a105e4e72ea3742f711ff"
+    },
+    {
+      "hunter_x_address": "0884b510",
+      "kind": "new",
+      "symbol": "mhx_0884b510",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 352,
+      "psp_body_sha256": "c5360b3291c6a29192db3db7250e398918d1a00cb5ff77f4a0c2965fef294a8c",
+      "direct_calls": [
+        {
+          "word": 30,
+          "type": 4,
+          "target": "08922efc"
+        },
+        {
+          "word": 43,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 46,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 50,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 74,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 80,
+          "type": 4,
+          "target": "0884b794"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 28,
+          "lo_word": 29,
+          "target_segment": 1,
+          "address": "08a27840"
+        },
+        {
+          "hi_word": 76,
+          "lo_word": 77,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "198f5e18691841db961b4052ed4dde9a07829d8f250138e164fbd024630ad76d"
+    },
+    {
+      "hunter_x_address": "0884253c",
+      "kind": "new",
+      "symbol": "mhx_0884253c",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 300,
+      "psp_body_sha256": "c8a6ab5696126b95ace1a8ee48ad3af383756d77881b64c0930950102e65b413",
+      "direct_calls": [
+        {
+          "word": 19,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 26,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 42,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 53,
+          "type": 4,
+          "target": "0895b234"
+        },
+        {
+          "word": 61,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "08842668"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 63,
+          "lo_word": 64,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "c11354347267254e76e33ae656d531473acd567aec8cfa01b51024c7e90b6be4"
+    },
+    {
+      "hunter_x_address": "08843010",
+      "kind": "new",
+      "symbol": "mhx_08843010",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 296,
+      "psp_body_sha256": "51d1ab07eb7754e6f4ea203df4dc2084573a7b46164f2b9f0d2f6493fae7c6a5",
+      "direct_calls": [
+        {
+          "word": 17,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 24,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 40,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 51,
+          "type": 4,
+          "target": "0895b234"
+        },
+        {
+          "word": 61,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "08843138"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 63,
+          "lo_word": 64,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "f1818736ce0874e79b7be525cb1b0bce00b515518f26966e0bc1405b3d95d5ce"
+    },
+    {
+      "hunter_x_address": "08859014",
+      "kind": "new",
+      "symbol": "mhx_08859014",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 296,
+      "psp_body_sha256": "d63af7524dec1ba684bb96eb6cc35ec244bbe9f1f405793b86f64b39e81001a8",
+      "direct_calls": [
+        {
+          "word": 17,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 24,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 40,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 51,
+          "type": 4,
+          "target": "0895b234"
+        },
+        {
+          "word": 61,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "0885913c"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 63,
+          "lo_word": 64,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "cc06639c99e53adca7f5598fbdf5eb93a3aac14d53002125fa6cb660d0167bba"
+    },
+    {
+      "hunter_x_address": "088421d8",
+      "kind": "new",
+      "symbol": "mhx_088421d8",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 292,
+      "psp_body_sha256": "bd7f8549a6f9e571407b34bf52749c8831aaade8ee9b3fe06e69e48e910b541c",
+      "direct_calls": [
+        {
+          "word": 19,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 26,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 40,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 51,
+          "type": 4,
+          "target": "0895b234"
+        },
+        {
+          "word": 59,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 65,
+          "type": 4,
+          "target": "088422fc"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 61,
+          "lo_word": 62,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "ce4c034bed92201ed006b59a275cec0bdc6d1d48a88323310ea02476be2ed4d1"
+    },
+    {
+      "hunter_x_address": "0884287c",
+      "kind": "new",
+      "symbol": "mhx_0884287c",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 292,
+      "psp_body_sha256": "5c4de326ae522515f14bf2c161ab3bd7d778904ed2e456d5565d610100b28bdc",
+      "direct_calls": [
+        {
+          "word": 19,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 26,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 40,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 51,
+          "type": 4,
+          "target": "0895b234"
+        },
+        {
+          "word": 59,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 65,
+          "type": 4,
+          "target": "088429a0"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 61,
+          "lo_word": 62,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "5cf6c1fe467f9516fd3977c169828bac6546a8188fc1504cd8db1ce9f0f3366d"
+    },
+    {
+      "hunter_x_address": "088f99a8",
+      "kind": "new",
+      "symbol": "mhx_088f99a8",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 264,
+      "psp_body_sha256": "22cd7d4105ff60246754a0ae718b31c85f9ab68d77688e539f25cb98c12c4901",
+      "direct_calls": [
+        {
+          "word": 4,
+          "type": 4,
+          "target": "088f64c0"
+        },
+        {
+          "word": 25,
+          "target_register": 5
+        },
+        {
+          "word": 27,
+          "type": 4,
+          "target": "08807100"
+        },
+        {
+          "word": 29,
+          "type": 4,
+          "target": "088f6130"
+        },
+        {
+          "word": 41,
+          "type": 4,
+          "target": "08927dc0"
+        },
+        {
+          "word": 59,
+          "type": 4,
+          "target": "0880dca0"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 9,
+          "target_segment": 0,
+          "address": "089b5018"
+        }
+      ],
+      "projected_body_sha256": "6114cff517d94a463377405bd06c9e86648c0753c953154749b7468c42eee1f2"
+    },
+    {
+      "hunter_x_address": "08879da8",
+      "kind": "new",
+      "symbol": "mhx_08879da8",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 212,
+      "psp_body_sha256": "d6f7459e615fa8caf9ebfce92634722dd09ed78e8f6b6d581262cab0df9474fe",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "088041e8"
+        },
+        {
+          "word": 19,
+          "type": 4,
+          "target": "088041e8"
+        },
+        {
+          "word": 24,
+          "type": 4,
+          "target": "08804060"
+        },
+        {
+          "word": 26,
+          "type": 4,
+          "target": "0880e168"
+        },
+        {
+          "word": 28,
+          "type": 4,
+          "target": "08807100"
+        },
+        {
+          "word": 46,
+          "target_register": 16
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 3,
+          "lo_word": 4,
+          "target_segment": 0,
+          "address": "089b1ad8"
+        }
+      ],
+      "projected_body_sha256": "bfabe80329a5e3106201aa513fe7eca22e3b0ae3f3dde0e0d02443c698963d4c"
+    },
+    {
+      "hunter_x_address": "08877d64",
+      "kind": "new",
+      "symbol": "mhx_08877d64",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 208,
+      "psp_body_sha256": "6eeb65dbc7054c3df041160d97f5b4b4bc8a74c2f0f785d409de950aaea8159d",
+      "direct_calls": [
+        {
+          "word": 9,
+          "type": 4,
+          "target": "08952de8"
+        },
+        {
+          "word": 15,
+          "type": 4,
+          "target": "08952f40"
+        },
+        {
+          "word": 19,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 26,
+          "type": 4,
+          "target": "088407f8"
+        },
+        {
+          "word": 31,
+          "type": 4,
+          "target": "0883fec8"
+        },
+        {
+          "word": 36,
+          "type": 4,
+          "target": "08946f10"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 21,
+          "lo_word": 22,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 21,
+          "lo_word": 30,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "b43c48c92239cf2ddd846909c749b3a341c7e6043196e01e6163c4b0aa00ccc6"
+    },
+    {
+      "hunter_x_address": "0894902c",
+      "kind": "new",
+      "symbol": "mhx_0894902c",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 632,
+      "psp_body_sha256": "bd285713b0d504f72fd9f2eabaff257af395140891148f60d7bc9c9b27ebcb02",
+      "direct_calls": [
+        {
+          "word": 39,
+          "type": 4,
+          "target": "0880b30c"
+        },
+        {
+          "word": 46,
+          "type": 4,
+          "target": "0880b414"
+        },
+        {
+          "word": 48,
+          "type": 4,
+          "target": "0880b9ec"
+        },
+        {
+          "word": 59,
+          "type": 4,
+          "target": "0880abc0"
+        },
+        {
+          "word": 64,
+          "type": 4,
+          "target": "0880ad38"
+        },
+        {
+          "word": 106,
+          "type": 4,
+          "target": "0880abc0"
+        },
+        {
+          "word": 111,
+          "type": 4,
+          "target": "0880ad38"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 15,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089bbf28"
+        },
+        {
+          "hi_word": 66,
+          "lo_word": 67,
+          "target_segment": 0,
+          "address": "089ceba8"
+        },
+        {
+          "hi_word": 113,
+          "lo_word": 114,
+          "target_segment": 0,
+          "address": "089ceba8"
+        }
+      ],
+      "projected_body_sha256": "150d85ffca6e13ad2593f5e06ac4df5037355d88b40aa76e113c1e87fb1d3e36"
+    },
+    {
+      "hunter_x_address": "088b8c3c",
+      "kind": "new",
+      "symbol": "mhx_088b8c3c",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 468,
+      "psp_body_sha256": "371b5ff60dac1221a4d69780c8a730893e9a6a22ef2c38b2d795ef049d58a848",
+      "direct_calls": [
+        {
+          "word": 32,
+          "type": 4,
+          "target": "0880da90"
+        },
+        {
+          "word": 45,
+          "type": 4,
+          "target": "0880dbfc"
+        },
+        {
+          "word": 63,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 73,
+          "type": 4,
+          "target": "08807928"
+        },
+        {
+          "word": 81,
+          "type": 4,
+          "target": "088073cc"
+        },
+        {
+          "word": 86,
+          "type": 4,
+          "target": "08951e9c"
+        },
+        {
+          "word": 100,
+          "type": 4,
+          "target": "0895b234"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 49,
+          "lo_word": 51,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "9ded07d50e03bd1e90e5d060ca2b76c6b85a8c35a9e876c0997bf85d8436cde2"
+    },
+    {
+      "hunter_x_address": "0884d2d8",
+      "kind": "new",
+      "symbol": "mhx_0884d2d8",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 464,
+      "psp_body_sha256": "69cba102ec0d49aa5de5d48ff49e2099116c28eb70be00c8aa473c7c4b4d2520",
+      "direct_calls": [
+        {
+          "word": 13,
+          "type": 4,
+          "target": "088052c8"
+        },
+        {
+          "word": 22,
+          "type": 4,
+          "target": "088074ac"
+        },
+        {
+          "word": 43,
+          "type": 4,
+          "target": "08806a34"
+        },
+        {
+          "word": 73,
+          "type": 4,
+          "target": "0880da5c"
+        },
+        {
+          "word": 95,
+          "target_register": 5
+        },
+        {
+          "word": 99,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 104,
+          "type": 4,
+          "target": "0884d4a8"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 24,
+          "lo_word": 25,
+          "target_segment": 0,
+          "address": "089cb8a0"
+        },
+        {
+          "hi_word": 21,
+          "lo_word": 52,
+          "target_segment": 1,
+          "address": "089ef680"
+        },
+        {
+          "hi_word": 21,
+          "lo_word": 59,
+          "target_segment": 1,
+          "address": "089ef680"
+        },
+        {
+          "hi_word": 86,
+          "lo_word": 87,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 86,
+          "lo_word": 90,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 86,
+          "lo_word": 101,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "dd40f494ffd447d0b925e193e7f6ce254f21634fca5855729cb2ac4766375c2a"
+    },
+    {
+      "hunter_x_address": "08875800",
+      "kind": "new",
+      "symbol": "mhx_08875800",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 460,
+      "psp_body_sha256": "0a337f33c08da284b58f955425dfc2de0cc88453ee35879b68d82b15fad98b30",
+      "direct_calls": [
+        {
+          "word": 35,
+          "type": 4,
+          "target": "0880da90"
+        },
+        {
+          "word": 49,
+          "type": 4,
+          "target": "0880da90"
+        },
+        {
+          "word": 60,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 93,
+          "type": 4,
+          "target": "08806918"
+        },
+        {
+          "word": 95,
+          "type": 4,
+          "target": "08806dd4"
+        },
+        {
+          "word": 101,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 103,
+          "type": 4,
+          "target": "08807100"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 81,
+          "lo_word": 83,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "e87ffc7cfc7d54d30341068a84a0e06a676c9462956b7ae3e737cd3822206317"
+    },
+    {
+      "hunter_x_address": "088a685c",
+      "kind": "new",
+      "symbol": "mhx_088a685c",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 448,
+      "psp_body_sha256": "f30daa05634b93de83b4b3c904e8cb194f65ffa88023a00de43f7bccd222dbb4",
+      "direct_calls": [
+        {
+          "word": 15,
+          "type": 4,
+          "target": "08963e5c"
+        },
+        {
+          "word": 20,
+          "type": 4,
+          "target": "08963e5c"
+        },
+        {
+          "word": 24,
+          "type": 4,
+          "target": "08963ea4"
+        },
+        {
+          "word": 28,
+          "type": 4,
+          "target": "08963ea4"
+        },
+        {
+          "word": 43,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 79,
+          "type": 4,
+          "target": "088052c8"
+        },
+        {
+          "word": 84,
+          "type": 4,
+          "target": "088074ac"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 50,
+          "lo_word": 52,
+          "target_segment": 1,
+          "address": "08a27840"
+        },
+        {
+          "hi_word": 86,
+          "lo_word": 87,
+          "target_segment": 0,
+          "address": "089cd0e0"
+        }
+      ],
+      "projected_body_sha256": "b6fd2e2c488a2c4a7c2980df84fc1fd17ff5eb62ad358f6f31f97456c10a0a02"
+    },
+    {
+      "hunter_x_address": "0882f514",
+      "kind": "new",
+      "symbol": "mhx_0882f514",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 396,
+      "psp_body_sha256": "579d8c156fd233e562c54b34306ea022a40c874d8cafd7e0ae651daa09c2fd3f",
+      "direct_calls": [
+        {
+          "word": 30,
+          "type": 4,
+          "target": "08921b40"
+        },
+        {
+          "word": 34,
+          "type": 4,
+          "target": "0891739c"
+        },
+        {
+          "word": 37,
+          "type": 4,
+          "target": "089165dc"
+        },
+        {
+          "word": 46,
+          "type": 4,
+          "target": "089165dc"
+        },
+        {
+          "word": 59,
+          "type": 4,
+          "target": "089165dc"
+        },
+        {
+          "word": 74,
+          "type": 4,
+          "target": "089165dc"
+        },
+        {
+          "word": 89,
+          "type": 4,
+          "target": "0882fe0c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 3,
+          "lo_word": 4,
+          "target_segment": 1,
+          "address": "08a32378"
+        },
+        {
+          "hi_word": 6,
+          "lo_word": 9,
+          "target_segment": 1,
+          "address": "08a31ec8"
+        },
+        {
+          "hi_word": 10,
+          "lo_word": 16,
+          "target_segment": 1,
+          "address": "08a2b3d0"
+        },
+        {
+          "hi_word": 23,
+          "lo_word": 31,
+          "target_segment": 1,
+          "address": "08a32360"
+        },
+        {
+          "hi_word": 32,
+          "lo_word": 33,
+          "target_segment": 1,
+          "address": "089f22e0"
+        },
+        {
+          "hi_word": 44,
+          "lo_word": 47,
+          "target_segment": 1,
+          "address": "089f22e0"
+        },
+        {
+          "hi_word": 57,
+          "lo_word": 60,
+          "target_segment": 1,
+          "address": "089f22e0"
+        },
+        {
+          "hi_word": 72,
+          "lo_word": 75,
+          "target_segment": 1,
+          "address": "089f22e0"
+        }
+      ],
+      "projected_body_sha256": "fdf00ef450f995fc6c18984dcefc60239b3b428f06daf8ddd29854bdd8ae2712"
+    },
+    {
+      "hunter_x_address": "0889da50",
+      "kind": "new",
+      "symbol": "mhx_0889da50",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 356,
+      "psp_body_sha256": "2411f0cd0b3251bc1c9c85d0aadd7f2ca7f90b903c5952a95b95dd778e31e5a9",
+      "direct_calls": [
+        {
+          "word": 18,
+          "type": 4,
+          "target": "08963ea4"
+        },
+        {
+          "word": 22,
+          "type": 4,
+          "target": "08963ea4"
+        },
+        {
+          "word": 33,
+          "type": 4,
+          "target": "08963ea4"
+        },
+        {
+          "word": 47,
+          "type": 4,
+          "target": "08963e5c"
+        },
+        {
+          "word": 51,
+          "type": 4,
+          "target": "08963e5c"
+        },
+        {
+          "word": 62,
+          "type": 4,
+          "target": "08963e5c"
+        },
+        {
+          "word": 81,
+          "target_register": 16
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 9,
+          "target_segment": 0,
+          "address": "089b290c"
+        }
+      ],
+      "projected_body_sha256": "18c0afa96549771e9794dc94b5a07993a0bc7a959bfc92f6078ffa94a58706e0"
+    },
+    {
+      "hunter_x_address": "0892aab0",
+      "kind": "new",
+      "symbol": "mhx_0892aab0",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 300,
+      "psp_body_sha256": "62e36b184d23f4bc828922db8c3238e2f496eec0fc7798b60b3af77279e314da",
+      "direct_calls": [
+        {
+          "word": 46,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 51,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 54,
+          "type": 4,
+          "target": "0883fe00"
+        },
+        {
+          "word": 58,
+          "type": 4,
+          "target": "088187e8"
+        },
+        {
+          "word": 60,
+          "type": 4,
+          "target": "08818854"
+        },
+        {
+          "word": 62,
+          "type": 4,
+          "target": "088188d0"
+        },
+        {
+          "word": 69,
+          "type": 4,
+          "target": "0892a8b4"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 17,
+          "lo_word": 18,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 53,
+          "lo_word": 55,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 56,
+          "lo_word": 57,
+          "target_segment": 1,
+          "address": "089f2a00"
+        }
+      ],
+      "projected_body_sha256": "e642c36737d90d6127abbb7e08d45b54515ec9630575b95a68772f1988658c92"
+    },
+    {
+      "hunter_x_address": "08918000",
+      "kind": "new",
+      "symbol": "mhx_08918000",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 264,
+      "psp_body_sha256": "6ab6b568911f531fb7e9bd1fdeed052896f31387f89844edfae059bf4b74f182",
+      "direct_calls": [
+        {
+          "word": 13,
+          "type": 4,
+          "target": "0898c5f4"
+        },
+        {
+          "word": 17,
+          "type": 4,
+          "target": "0898c668"
+        },
+        {
+          "word": 22,
+          "type": 4,
+          "target": "0898c668"
+        },
+        {
+          "word": 27,
+          "type": 4,
+          "target": "0898c668"
+        },
+        {
+          "word": 33,
+          "type": 4,
+          "target": "089a5358",
+          "psp_import_stub": true
+        },
+        {
+          "word": 39,
+          "type": 4,
+          "target": "089a5360",
+          "psp_import_stub": true
+        },
+        {
+          "word": 45,
+          "type": 4,
+          "target": "08917754"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 8,
+          "lo_word": 14,
+          "target_segment": 0,
+          "address": "089a88f0"
+        },
+        {
+          "hi_word": 15,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089a88f4"
+        },
+        {
+          "hi_word": 20,
+          "lo_word": 28,
+          "target_segment": 0,
+          "address": "089b5848"
+        },
+        {
+          "hi_word": 47,
+          "lo_word": 48,
+          "target_segment": 0,
+          "address": "089b5874"
+        },
+        {
+          "hi_word": 47,
+          "lo_word": 49,
+          "target_segment": 0,
+          "address": "089b5870"
+        }
+      ],
+      "projected_body_sha256": "6ecc2079b8b911c87815e03962779c1fdc1e3173d68e6a528af23ff3b5411837"
+    },
+    {
+      "hunter_x_address": "088389d0",
+      "kind": "new",
+      "symbol": "mhx_088389d0",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 256,
+      "psp_body_sha256": "3459d6abdba7035118366ad14b1cb7b26bbd5312ef6b0a245f71bfcc3600e7db",
+      "direct_calls": [
+        {
+          "word": 12,
+          "type": 4,
+          "target": "0883fa20"
+        },
+        {
+          "word": 28,
+          "type": 4,
+          "target": "0894dd34"
+        },
+        {
+          "word": 32,
+          "type": 4,
+          "target": "0894d068"
+        },
+        {
+          "word": 36,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 45,
+          "type": 4,
+          "target": "08922efc"
+        },
+        {
+          "word": 49,
+          "target_register": 6
+        },
+        {
+          "word": 56,
+          "target_register": 6
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 15,
+          "lo_word": 18,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "f4540abd5c8e06922afb43dd2d5d3d34788d884b31dcde3a2fa8edcf01d74f64"
+    },
+    {
+      "hunter_x_address": "0883ac6c",
+      "kind": "new",
+      "symbol": "mhx_0883ac6c",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 256,
+      "psp_body_sha256": "3459d6abdba7035118366ad14b1cb7b26bbd5312ef6b0a245f71bfcc3600e7db",
+      "direct_calls": [
+        {
+          "word": 12,
+          "type": 4,
+          "target": "0883fa20"
+        },
+        {
+          "word": 28,
+          "type": 4,
+          "target": "0894dd34"
+        },
+        {
+          "word": 32,
+          "type": 4,
+          "target": "0894d068"
+        },
+        {
+          "word": 36,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 45,
+          "type": 4,
+          "target": "08922efc"
+        },
+        {
+          "word": 49,
+          "target_register": 6
+        },
+        {
+          "word": 56,
+          "target_register": 6
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 15,
+          "lo_word": 18,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "f4540abd5c8e06922afb43dd2d5d3d34788d884b31dcde3a2fa8edcf01d74f64"
+    },
+    {
+      "hunter_x_address": "088a9438",
+      "kind": "new",
+      "symbol": "mhx_088a9438",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 244,
+      "psp_body_sha256": "04547aeab0269a25c22f8523311dcab233b1742392307b663666377961749ea9",
+      "direct_calls": [
+        {
+          "word": 15,
+          "type": 4,
+          "target": "088040d8"
+        },
+        {
+          "word": 17,
+          "type": 4,
+          "target": "0880e1d0"
+        },
+        {
+          "word": 24,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 28,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 32,
+          "type": 4,
+          "target": "0894dd34"
+        },
+        {
+          "word": 47,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 55,
+          "type": 4,
+          "target": "088a927c"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 34,
+          "lo_word": 36,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "28eeb61293fe32d2513ef0cf11b81a1e179ac2ef3eda8c3b1d5169acac79b034"
+    },
+    {
+      "hunter_x_address": "08845888",
+      "kind": "new",
+      "symbol": "mhx_08845888",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 240,
+      "psp_body_sha256": "d8e0971d677805801cc093d21b78437660d1a7e176be7b1425b8be534daf5722",
+      "direct_calls": [
+        {
+          "word": 4,
+          "type": 4,
+          "target": "08804060"
+        },
+        {
+          "word": 24,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 30,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 34,
+          "type": 4,
+          "target": "0880bd9c"
+        },
+        {
+          "word": 41,
+          "type": 4,
+          "target": "08845a34"
+        },
+        {
+          "word": 46,
+          "type": 4,
+          "target": "088044dc"
+        },
+        {
+          "word": 49,
+          "type": 4,
+          "target": "088041e8"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 9,
+          "target_segment": 1,
+          "address": "089ef680"
+        }
+      ],
+      "projected_body_sha256": "c44fe2b68d9a1d4db1255d15fa9e6f3120abf395acf38db17ae849655c01eafb"
+    },
+    {
+      "hunter_x_address": "088e45d4",
+      "kind": "new",
+      "symbol": "mhx_088e45d4",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 224,
+      "psp_body_sha256": "d0af3bfbeb276066266bd2f7fe4459e43ff1f61bc4a0f83cb6625d58a6706a98",
+      "direct_calls": [
+        {
+          "word": 4,
+          "type": 4,
+          "target": "08807100"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "08946228"
+        },
+        {
+          "word": 15,
+          "type": 4,
+          "target": "08946228"
+        },
+        {
+          "word": 20,
+          "type": 4,
+          "target": "08946228"
+        },
+        {
+          "word": 38,
+          "target_register": 17
+        },
+        {
+          "word": 47,
+          "type": 4,
+          "target": "08927d68"
+        },
+        {
+          "word": 49,
+          "type": 4,
+          "target": "088e38f0"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 9,
+          "target_segment": 0,
+          "address": "089b47a4"
+        }
+      ],
+      "projected_body_sha256": "1b2a157bd30b9eaaeb6b2e0ace5e1174acc8472895a95d6d77f1148f4b745904"
+    },
+    {
+      "hunter_x_address": "0884f080",
+      "kind": "new",
+      "symbol": "mhx_0884f080",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 536,
+      "psp_body_sha256": "2b1d6d9cb219b181fff8c0fba15562d3a774ea127d0fcbae4f1fe6a150c38dbb",
+      "direct_calls": [
+        {
+          "word": 7,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 12,
+          "type": 4,
+          "target": "0880cd58"
+        },
+        {
+          "word": 37,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 42,
+          "type": 4,
+          "target": "0880cd58"
+        },
+        {
+          "word": 61,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 83,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 88,
+          "type": 4,
+          "target": "0880cd58"
+        },
+        {
+          "word": 107,
+          "type": 4,
+          "target": "08926514"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 14,
+          "lo_word": 15,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 18,
+          "lo_word": 20,
+          "target_segment": 0,
+          "address": "089cba80"
+        },
+        {
+          "hi_word": 44,
+          "lo_word": 45,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 48,
+          "lo_word": 50,
+          "target_segment": 0,
+          "address": "089cba80"
+        },
+        {
+          "hi_word": 90,
+          "lo_word": 91,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 94,
+          "lo_word": 96,
+          "target_segment": 0,
+          "address": "089cba80"
+        }
+      ],
+      "projected_body_sha256": "6fc00278b1044f13713dbd405a2e366790e531a876d460ff662ed1780ba7e622"
+    },
+    {
+      "hunter_x_address": "0884c754",
+      "kind": "new",
+      "symbol": "mhx_0884c754",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 472,
+      "psp_body_sha256": "ffeebd890b2e550df7f32c4d052898410b4a8ba95b064e1ae5914e5378bccc0a",
+      "direct_calls": [
+        {
+          "word": 13,
+          "type": 4,
+          "target": "088052c8"
+        },
+        {
+          "word": 19,
+          "type": 4,
+          "target": "088074ac"
+        },
+        {
+          "word": 40,
+          "type": 4,
+          "target": "08806a34"
+        },
+        {
+          "word": 70,
+          "type": 4,
+          "target": "0880dc3c"
+        },
+        {
+          "word": 74,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 90,
+          "target_register": 5
+        },
+        {
+          "word": 94,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 106,
+          "type": 4,
+          "target": "0884c92c"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 21,
+          "lo_word": 22,
+          "target_segment": 0,
+          "address": "089cb8a0"
+        },
+        {
+          "hi_word": 81,
+          "lo_word": 82,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 81,
+          "lo_word": 85,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 81,
+          "lo_word": 96,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 99,
+          "lo_word": 101,
+          "target_segment": 1,
+          "address": "089ef680"
+        }
+      ],
+      "projected_body_sha256": "6018ef08d782aa0512d80c35de2498622c20306f6cb89c8be74bff26a42da127"
+    },
+    {
+      "hunter_x_address": "0884cd08",
+      "kind": "new",
+      "symbol": "mhx_0884cd08",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 460,
+      "psp_body_sha256": "a7d6c5f8e7ba0c847f8777c8c1de6263923afe1cfb9104cedbb8f94f12d09687",
+      "direct_calls": [
+        {
+          "word": 12,
+          "type": 4,
+          "target": "088052c8"
+        },
+        {
+          "word": 19,
+          "type": 4,
+          "target": "088074ac"
+        },
+        {
+          "word": 40,
+          "type": 4,
+          "target": "08806a34"
+        },
+        {
+          "word": 68,
+          "type": 4,
+          "target": "0880dc3c"
+        },
+        {
+          "word": 72,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 88,
+          "target_register": 5
+        },
+        {
+          "word": 92,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 104,
+          "type": 4,
+          "target": "0884ced4"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 21,
+          "lo_word": 22,
+          "target_segment": 0,
+          "address": "089cb8a0"
+        },
+        {
+          "hi_word": 79,
+          "lo_word": 80,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 79,
+          "lo_word": 83,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 79,
+          "lo_word": 94,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 97,
+          "lo_word": 99,
+          "target_segment": 1,
+          "address": "089ef680"
+        }
+      ],
+      "projected_body_sha256": "a97fc41b92d1ac64cde875decdfec58f2b4176411b7a207eeecf8d3ccb9aa38d"
+    },
+    {
+      "hunter_x_address": "0884bac8",
+      "kind": "new",
+      "symbol": "mhx_0884bac8",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 456,
+      "psp_body_sha256": "156de4d9ef6c2a45243f1d770ce7e193b6f5a3feae494e619246d2d442166ec5",
+      "direct_calls": [
+        {
+          "word": 12,
+          "type": 4,
+          "target": "088052c8"
+        },
+        {
+          "word": 19,
+          "type": 4,
+          "target": "088074ac"
+        },
+        {
+          "word": 39,
+          "type": 4,
+          "target": "08806a34"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "0880dc3c"
+        },
+        {
+          "word": 71,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 87,
+          "target_register": 5
+        },
+        {
+          "word": 91,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 103,
+          "type": 4,
+          "target": "0884bc90"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 21,
+          "lo_word": 22,
+          "target_segment": 0,
+          "address": "089cb8a0"
+        },
+        {
+          "hi_word": 78,
+          "lo_word": 79,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 78,
+          "lo_word": 82,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 78,
+          "lo_word": 93,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 96,
+          "lo_word": 98,
+          "target_segment": 1,
+          "address": "089ef680"
+        }
+      ],
+      "projected_body_sha256": "f3af73d32cc4256129b8a9c0a78305ce8768c31eb57a5e55744c1fa5d4b1d7f1"
+    },
+    {
+      "hunter_x_address": "088851e4",
+      "kind": "new",
+      "symbol": "mhx_088851e4",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 428,
+      "psp_body_sha256": "3f7c6430b46d138d2872309c4524d22c48b8475cd64393f1bc61710f1c30968a",
+      "direct_calls": [
+        {
+          "word": 34,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 41,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 44,
+          "type": 4,
+          "target": "08963d88"
+        },
+        {
+          "word": 50,
+          "type": 4,
+          "target": "0894eac0"
+        },
+        {
+          "word": 53,
+          "type": 4,
+          "target": "08963d88"
+        },
+        {
+          "word": 59,
+          "type": 4,
+          "target": "0894eac0"
+        },
+        {
+          "word": 95,
+          "type": 4,
+          "target": "08963d88"
+        },
+        {
+          "word": 101,
+          "type": 4,
+          "target": "0894eac0"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 75,
+          "lo_word": 76,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "82dc7ad0c20af7bd9349a61f076dd902d47f2536f86c46d042a210cfcab48fcf"
+    },
+    {
+      "hunter_x_address": "0888a45c",
+      "kind": "new",
+      "symbol": "mhx_0888a45c",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 416,
+      "psp_body_sha256": "3809c6ec2f4fda44097c370436f99ce1d67129bd2ad0f4eaa031296d5b5f78f2",
+      "direct_calls": [
+        {
+          "word": 26,
+          "type": 4,
+          "target": "08806a34"
+        },
+        {
+          "word": 44,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 55,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 61,
+          "type": 4,
+          "target": "08806a34"
+        },
+        {
+          "word": 71,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 80,
+          "type": 4,
+          "target": "0880dc3c"
+        },
+        {
+          "word": 86,
+          "type": 4,
+          "target": "08922efc"
+        },
+        {
+          "word": 95,
+          "type": 4,
+          "target": "08926514"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 84,
+          "lo_word": 85,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "b6830a06c8369dbe32422bd88cc58c96bdc7741a61c175a13bee06d00e22e458"
+    },
+    {
+      "hunter_x_address": "08805afc",
+      "kind": "new",
+      "symbol": "mhx_08805afc",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 408,
+      "psp_body_sha256": "4fb5526f6fa1b183ea67ff9fcd57fcee8ff05f184a207d7889a0c8696a1cd3e7",
+      "direct_calls": [
+        {
+          "word": 13,
+          "type": 4,
+          "target": "08805d00"
+        },
+        {
+          "word": 45,
+          "type": 4,
+          "target": "08806694"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "08992534"
+        },
+        {
+          "word": 73,
+          "type": 4,
+          "target": "089928c8"
+        },
+        {
+          "word": 76,
+          "type": 4,
+          "target": "089931c4"
+        },
+        {
+          "word": 87,
+          "type": 4,
+          "target": "0897d54c"
+        },
+        {
+          "word": 93,
+          "type": 4,
+          "target": "0897d4a4"
+        },
+        {
+          "word": 95,
+          "type": 4,
+          "target": "08805d94"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 69,
+          "lo_word": 70,
+          "target_segment": 0,
+          "address": "089aa404"
+        },
+        {
+          "hi_word": 69,
+          "lo_word": 71,
+          "target_segment": 0,
+          "address": "089aa400"
+        },
+        {
+          "hi_word": 81,
+          "lo_word": 82,
+          "target_segment": 1,
+          "address": "089ef690"
+        }
+      ],
+      "projected_body_sha256": "2df0efd46d4ace68d02c7444d4c32498a0288683533907763718cb5eecebfc3f"
+    },
+    {
+      "hunter_x_address": "088435e8",
+      "kind": "new",
+      "symbol": "mhx_088435e8",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 336,
+      "psp_body_sha256": "fe356a4aafe94e0c009475c34b461552ada7bb5de1b2789a5bc62ff08c25ecbe",
+      "direct_calls": [
+        {
+          "word": 6,
+          "type": 4,
+          "target": "08806918"
+        },
+        {
+          "word": 8,
+          "type": 4,
+          "target": "08806dd4"
+        },
+        {
+          "word": 13,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 15,
+          "type": 4,
+          "target": "08807100"
+        },
+        {
+          "word": 32,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 43,
+          "type": 4,
+          "target": "0880da5c"
+        },
+        {
+          "word": 69,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 75,
+          "type": 4,
+          "target": "08843334"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 71,
+          "lo_word": 72,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "de3768c2a72d5f28fe99aaba5b6005eb7b40a3d3216d98fb858c5834a8bbfd33"
+    },
+    {
+      "hunter_x_address": "0883a7dc",
+      "kind": "new",
+      "symbol": "mhx_0883a7dc",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 332,
+      "psp_body_sha256": "ddd1aee52177ae8b5f765621eaa7cbb67be8098f11b6b52b50f71e6901bf60ab",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "08841a5c"
+        },
+        {
+          "word": 11,
+          "target_register": 6
+        },
+        {
+          "word": 31,
+          "type": 4,
+          "target": "0880e118"
+        },
+        {
+          "word": 46,
+          "type": 4,
+          "target": "0880dbfc"
+        },
+        {
+          "word": 51,
+          "type": 4,
+          "target": "0883f870"
+        },
+        {
+          "word": 56,
+          "type": 4,
+          "target": "08821744"
+        },
+        {
+          "word": 60,
+          "type": 4,
+          "target": "08821744"
+        },
+        {
+          "word": 64,
+          "type": 4,
+          "target": "08821744"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 48,
+          "lo_word": 49,
+          "target_segment": 0,
+          "address": "089af3d0"
+        },
+        {
+          "hi_word": 53,
+          "lo_word": 54,
+          "target_segment": 1,
+          "address": "08a27828"
+        },
+        {
+          "hi_word": 69,
+          "lo_word": 70,
+          "target_segment": 0,
+          "address": "089af779"
+        }
+      ],
+      "projected_body_sha256": "470c06810d424b590c49fec409e162123c85dd936e004a04fb9d6aed0f5656fd"
+    },
+    {
+      "hunter_x_address": "08845bb4",
+      "kind": "new",
+      "symbol": "mhx_08845bb4",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 332,
+      "psp_body_sha256": "0a3f5c0a54ff47af3f35ae3534b193b360f30f039955b44c890aa8f3319ef376",
+      "direct_calls": [
+        {
+          "word": 7,
+          "type": 4,
+          "target": "08806918"
+        },
+        {
+          "word": 26,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 35,
+          "type": 4,
+          "target": "0880dc3c"
+        },
+        {
+          "word": 43,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 49,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 58,
+          "type": 4,
+          "target": "0880dc3c"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "08926514"
+        },
+        {
+          "word": 73,
+          "type": 4,
+          "target": "08845888"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 37,
+          "lo_word": 38,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "8b87e9a7b8761cd590eb301c604d8989c3ea861bf0a43b9c9968c60823e45e85"
+    },
+    {
+      "hunter_x_address": "0894b0f0",
+      "kind": "new",
+      "symbol": "mhx_0894b0f0",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 324,
+      "psp_body_sha256": "997864d3b19c05b9ef6b1a6a1a3ca20d8e817a61e25a1555b15fc2d09f7d12f2",
+      "direct_calls": [
+        {
+          "word": 14,
+          "type": 4,
+          "target": "089267d8"
+        },
+        {
+          "word": 22,
+          "type": 4,
+          "target": "08806b68"
+        },
+        {
+          "word": 31,
+          "type": 4,
+          "target": "0898bf8c"
+        },
+        {
+          "word": 37,
+          "type": 4,
+          "target": "089929a4"
+        },
+        {
+          "word": 45,
+          "type": 4,
+          "target": "08992930"
+        },
+        {
+          "word": 48,
+          "type": 4,
+          "target": "089931c4"
+        },
+        {
+          "word": 66,
+          "type": 4,
+          "target": "089928c8"
+        },
+        {
+          "word": 69,
+          "type": 4,
+          "target": "089931c4"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 33,
+          "lo_word": 34,
+          "target_segment": 0,
+          "address": "089bc0c4"
+        },
+        {
+          "hi_word": 33,
+          "lo_word": 35,
+          "target_segment": 0,
+          "address": "089bc0c0"
+        },
+        {
+          "hi_word": 39,
+          "lo_word": 42,
+          "target_segment": 0,
+          "address": "089bc0cc"
+        },
+        {
+          "hi_word": 39,
+          "lo_word": 43,
+          "target_segment": 0,
+          "address": "089bc0c8"
+        },
+        {
+          "hi_word": 63,
+          "lo_word": 64,
+          "target_segment": 0,
+          "address": "089bc0d4"
+        },
+        {
+          "hi_word": 63,
+          "lo_word": 65,
+          "target_segment": 0,
+          "address": "089bc0d0"
+        }
+      ],
+      "projected_body_sha256": "5f2e5d6da0d7ab130db5075c2dfee3f21ca58d198d330ab52d9826b6c4857538"
+    },
+    {
+      "hunter_x_address": "0883adac",
+      "kind": "new",
+      "symbol": "mhx_0883adac",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 320,
+      "psp_body_sha256": "61f201283be24e312ac823f66390c918e5c0bed13f8f37a25e57670a9f990d5f",
+      "direct_calls": [
+        {
+          "word": 32,
+          "type": 4,
+          "target": "0883fcb4"
+        },
+        {
+          "word": 47,
+          "type": 4,
+          "target": "0883fcb4"
+        },
+        {
+          "word": 52,
+          "type": 4,
+          "target": "0883e8f8"
+        },
+        {
+          "word": 54,
+          "type": 4,
+          "target": "088072d4"
+        },
+        {
+          "word": 57,
+          "type": 4,
+          "target": "0896454c"
+        },
+        {
+          "word": 60,
+          "type": 4,
+          "target": "08963d88"
+        },
+        {
+          "word": 66,
+          "type": 4,
+          "target": "0894d3bc"
+        },
+        {
+          "word": 71,
+          "type": 4,
+          "target": "0883cbb0"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 4,
+          "lo_word": 6,
+          "target_segment": 0,
+          "address": "089af79e"
+        },
+        {
+          "hi_word": 24,
+          "lo_word": 25,
+          "target_segment": 0,
+          "address": "089af797"
+        },
+        {
+          "hi_word": 39,
+          "lo_word": 40,
+          "target_segment": 0,
+          "address": "089af79a"
+        }
+      ],
+      "projected_body_sha256": "581d8c9d05f59656c9b62e57b026450381c59a849bb98447e6fce94807b8a4aa"
+    },
+    {
+      "hunter_x_address": "088bef20",
+      "kind": "new",
+      "symbol": "mhx_088bef20",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 316,
+      "psp_body_sha256": "e356cb922124993300fd3c185d0b9c33494f21b0ba0858edf9241e4a0a1487a9",
+      "direct_calls": [
+        {
+          "word": 17,
+          "type": 4,
+          "target": "088078bc"
+        },
+        {
+          "word": 33,
+          "type": 4,
+          "target": "0894d068"
+        },
+        {
+          "word": 36,
+          "type": 4,
+          "target": "088c446c"
+        },
+        {
+          "word": 50,
+          "type": 4,
+          "target": "088bfbc4"
+        },
+        {
+          "word": 55,
+          "type": 4,
+          "target": "088bfbc4"
+        },
+        {
+          "word": 63,
+          "type": 4,
+          "target": "088c3690"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "088bf698"
+        },
+        {
+          "word": 73,
+          "type": 4,
+          "target": "088c3690"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 21,
+          "lo_word": 23,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "15df383c0c74a1d5e9921d9195965a7c7f1321cece01476e5ec45e24cf1d6368"
+    },
+    {
+      "hunter_x_address": "089250bc",
+      "kind": "new",
+      "symbol": "mhx_089250bc",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 316,
+      "psp_body_sha256": "5feaa23b9a66cdb2ecf0d9aea462ac5f36c2a5c4c064e9b9e69fc3c90467da9b",
+      "direct_calls": [
+        {
+          "word": 18,
+          "type": 4,
+          "target": "089249c8"
+        },
+        {
+          "word": 45,
+          "type": 4,
+          "target": "08980a1c"
+        },
+        {
+          "word": 49,
+          "type": 4,
+          "target": "08980800"
+        },
+        {
+          "word": 54,
+          "type": 4,
+          "target": "08980a1c"
+        },
+        {
+          "word": 58,
+          "type": 4,
+          "target": "08980800"
+        },
+        {
+          "word": 63,
+          "type": 4,
+          "target": "08922bdc"
+        },
+        {
+          "word": 68,
+          "type": 4,
+          "target": "08922bdc"
+        },
+        {
+          "word": 71,
+          "type": 4,
+          "target": "08922bdc"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 26,
+          "lo_word": 27,
+          "target_segment": 1,
+          "address": "08a2b3d0"
+        },
+        {
+          "hi_word": 40,
+          "lo_word": 41,
+          "target_segment": 1,
+          "address": "08a27a18"
+        }
+      ],
+      "projected_body_sha256": "24b66337cf89d8e26d4c739c02dd175491610e8ae323b5be78030753688caa3c"
+    },
+    {
+      "hunter_x_address": "088fc4e0",
+      "kind": "new",
+      "symbol": "mhx_088fc4e0",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 292,
+      "psp_body_sha256": "b500fc25b0089a647f7aa96940213569c6780022705f64d394d7c87f88e17fae",
+      "direct_calls": [
+        {
+          "word": 21,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 37,
+          "type": 4,
+          "target": "08806918"
+        },
+        {
+          "word": 39,
+          "type": 4,
+          "target": "08806dd4"
+        },
+        {
+          "word": 44,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 46,
+          "type": 4,
+          "target": "08807100"
+        },
+        {
+          "word": 57,
+          "type": 4,
+          "target": "08963e5c"
+        },
+        {
+          "word": 61,
+          "type": 4,
+          "target": "08963e5c"
+        },
+        {
+          "word": 65,
+          "type": 4,
+          "target": "08963e5c"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 28,
+          "lo_word": 29,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "a2e3c4010c879a869cf00918fe863287633b6fd17dfcc6148469a7f3978e96c4"
+    },
+    {
+      "hunter_x_address": "0882714c",
+      "kind": "new",
+      "symbol": "mhx_0882714c",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 228,
+      "psp_body_sha256": "ea8795a833d60ea9b60f7b3e80a81d6fd5582d4e6f2372e9398306c2cd620b1e",
+      "direct_calls": [
+        {
+          "word": 19,
+          "type": 4,
+          "target": "08921ad8"
+        },
+        {
+          "word": 24,
+          "type": 4,
+          "target": "08916944"
+        },
+        {
+          "word": 27,
+          "type": 4,
+          "target": "08916494"
+        },
+        {
+          "word": 31,
+          "type": 4,
+          "target": "088152b8"
+        },
+        {
+          "word": 37,
+          "type": 4,
+          "target": "08815718"
+        },
+        {
+          "word": 41,
+          "type": 4,
+          "target": "08821548"
+        },
+        {
+          "word": 46,
+          "type": 4,
+          "target": "08828410"
+        },
+        {
+          "word": 48,
+          "type": 4,
+          "target": "088159dc"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 5,
+          "lo_word": 9,
+          "target_segment": 1,
+          "address": "08a32238"
+        },
+        {
+          "hi_word": 13,
+          "lo_word": 20,
+          "target_segment": 1,
+          "address": "08a32360"
+        },
+        {
+          "hi_word": 22,
+          "lo_word": 23,
+          "target_segment": 1,
+          "address": "089f22e0"
+        },
+        {
+          "hi_word": 29,
+          "lo_word": 32,
+          "target_segment": 0,
+          "address": "089ac145"
+        },
+        {
+          "hi_word": 40,
+          "lo_word": 42,
+          "target_segment": 1,
+          "address": "08a27828"
+        }
+      ],
+      "projected_body_sha256": "b403083f18303456faaecfa5b55b204b64623692dacb54ecba0d1cc1f1392049"
+    },
+    {
+      "hunter_x_address": "08889d74",
+      "kind": "new",
+      "symbol": "mhx_08889d74",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 496,
+      "psp_body_sha256": "a09ce5d62c1cce099a79431b1be9eef7cfe6b3ae303a5b052dc4ca01cc5ed8da",
+      "direct_calls": [
+        {
+          "word": 40,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 50,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 54,
+          "type": 4,
+          "target": "08806a34"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "08922efc"
+        },
+        {
+          "word": 75,
+          "type": 4,
+          "target": "08992534"
+        },
+        {
+          "word": 81,
+          "type": 4,
+          "target": "089929a4"
+        },
+        {
+          "word": 84,
+          "type": 4,
+          "target": "089931c4"
+        },
+        {
+          "word": 99,
+          "type": 4,
+          "target": "0880da5c"
+        },
+        {
+          "word": 113,
+          "type": 4,
+          "target": "0894eac0"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 9,
+          "lo_word": 13,
+          "target_segment": 1,
+          "address": "08a27840"
+        },
+        {
+          "hi_word": 77,
+          "lo_word": 78,
+          "target_segment": 0,
+          "address": "089b213c"
+        },
+        {
+          "hi_word": 77,
+          "lo_word": 79,
+          "target_segment": 0,
+          "address": "089b2138"
+        }
+      ],
+      "projected_body_sha256": "359722f59b436f2c5f92e846aefa863123b3073e0b2bde68ab032499aac900ab"
+    },
+    {
+      "hunter_x_address": "0887a294",
+      "kind": "new",
+      "symbol": "mhx_0887a294",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 436,
+      "psp_body_sha256": "efb2ef00d12f435105f6324c55d92601c767b4b5199ae0b8da7af13717aa9fad",
+      "direct_calls": [
+        {
+          "word": 6,
+          "type": 4,
+          "target": "08806918"
+        },
+        {
+          "word": 12,
+          "type": 4,
+          "target": "08806dd4"
+        },
+        {
+          "word": 34,
+          "type": 4,
+          "target": "0880da90"
+        },
+        {
+          "word": 70,
+          "type": 4,
+          "target": "0880dbfc"
+        },
+        {
+          "word": 78,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 81,
+          "type": 4,
+          "target": "08879fe4"
+        },
+        {
+          "word": 93,
+          "type": 4,
+          "target": "0880dbfc"
+        },
+        {
+          "word": 98,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 101,
+          "type": 4,
+          "target": "08879fe4"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 43,
+          "lo_word": 44,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "f5833c4fc6115db2c49f984bf1d33d2501767b71b5baee126ccb17e2c83c68ea"
+    },
+    {
+      "hunter_x_address": "088dab68",
+      "kind": "new",
+      "symbol": "mhx_088dab68",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 432,
+      "psp_body_sha256": "99cd924f043f265292e7afb1ee9752a52b8259c602c99eee19342ac16489b9dd",
+      "direct_calls": [
+        {
+          "word": 29,
+          "type": 4,
+          "target": "08952de8"
+        },
+        {
+          "word": 33,
+          "type": 4,
+          "target": "08805928"
+        },
+        {
+          "word": 38,
+          "type": 4,
+          "target": "08952f40"
+        },
+        {
+          "word": 42,
+          "type": 4,
+          "target": "08962ef0"
+        },
+        {
+          "word": 60,
+          "type": 4,
+          "target": "08804000"
+        },
+        {
+          "word": 62,
+          "type": 4,
+          "target": "088040d8"
+        },
+        {
+          "word": 64,
+          "type": 4,
+          "target": "08804040"
+        },
+        {
+          "word": 95,
+          "type": 4,
+          "target": "088044dc"
+        },
+        {
+          "word": 98,
+          "type": 4,
+          "target": "088041e8"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 66,
+          "lo_word": 67,
+          "target_segment": 1,
+          "address": "089ef680"
+        },
+        {
+          "hi_word": 66,
+          "lo_word": 78,
+          "target_segment": 1,
+          "address": "089ef680"
+        },
+        {
+          "hi_word": 66,
+          "lo_word": 88,
+          "target_segment": 1,
+          "address": "089ef680"
+        }
+      ],
+      "projected_body_sha256": "deac5e54f4dbf2955a766a7e5ea3780720187c497b31a9ac449e07cde8cbf48c"
+    },
+    {
+      "hunter_x_address": "088e2650",
+      "kind": "new",
+      "symbol": "mhx_088e2650",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 416,
+      "psp_body_sha256": "87f52e2a60a293f21c806fdddd6cb85568f1f8719e2f3c27be69c0c8999b4c8f",
+      "direct_calls": [
+        {
+          "word": 24,
+          "type": 4,
+          "target": "08806918"
+        },
+        {
+          "word": 26,
+          "type": 4,
+          "target": "08806dd4"
+        },
+        {
+          "word": 32,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 43,
+          "type": 4,
+          "target": "0880dbc0"
+        },
+        {
+          "word": 67,
+          "type": 4,
+          "target": "0880da90"
+        },
+        {
+          "word": 72,
+          "type": 4,
+          "target": "08807100"
+        },
+        {
+          "word": 74,
+          "type": 4,
+          "target": "088072d4"
+        },
+        {
+          "word": 77,
+          "type": 4,
+          "target": "0896454c"
+        },
+        {
+          "word": 92,
+          "type": 4,
+          "target": "08962dc4"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 14,
+          "target_segment": 1,
+          "address": "08a27840"
+        }
+      ],
+      "projected_body_sha256": "76725fa6b4ec65a5b67f7b20446e15c7abb4c8e62f9c6404a7782445c8c70efe"
+    },
+    {
+      "hunter_x_address": "08897008",
+      "kind": "new",
+      "symbol": "mhx_08897008",
+      "source": "src/mhx/call-batch-079.c",
+      "body_bytes": 412,
+      "psp_body_sha256": "50e2f9d3156b5de92d9f1df1f9bbfdacce5986e993b11990b4a09e70f7fee589",
+      "direct_calls": [
+        {
+          "word": 4,
+          "type": 4,
+          "target": "08804000"
+        },
+        {
+          "word": 6,
+          "type": 4,
+          "target": "088040d8"
+        },
+        {
+          "word": 8,
+          "type": 4,
+          "target": "0880e1d0"
+        },
+        {
+          "word": 18,
+          "type": 4,
+          "target": "08840248"
+        },
+        {
+          "word": 22,
+          "type": 4,
+          "target": "08804544"
+        },
+        {
+          "word": 28,
+          "type": 4,
+          "target": "0880701c"
+        },
+        {
+          "word": 49,
+          "type": 4,
+          "target": "0880dbfc"
+        },
+        {
+          "word": 60,
+          "type": 4,
+          "target": "0880bf68"
+        },
+        {
+          "word": 79,
+          "type": 4,
+          "target": "088400c4"
+        }
+      ],
+      "call_register_context": true,
+      "cop1_call_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 17,
+          "lo_word": 19,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 55,
+          "lo_word": 57,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 55,
+          "lo_word": 64,
+          "target_segment": 1,
+          "address": "08a27a00"
+        },
+        {
+          "hi_word": 55,
+          "lo_word": 80,
+          "target_segment": 1,
+          "address": "08a27a00"
+        }
+      ],
+      "projected_body_sha256": "41c6aeed7b9a197f483ab224a85713fd37ea59b1ea18dec83b06d63ca6b07236"
+    }
+  ],
+  "mapped_text_sha256": "a68f79b89a8976bf7bd7894a0f47579c7186fc3da18ff24352655f63c1a10afe"
+}
