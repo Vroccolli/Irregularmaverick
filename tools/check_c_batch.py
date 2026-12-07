@@ -13,6 +13,7 @@ from pathlib import Path
 
 from call_control_flow import LOOP_VISITS
 from compare_builds import BASE, psp_text
+from field_fixtures import BranchTrace, FieldFixtures
 from mapped_text import MappedText
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
 
@@ -412,6 +413,12 @@ def joined_immediates(words):
         yield (high + low) & MASK32
 
 
+def branch_input_words(words):
+    yield from (0, 1, 2, 4, 0x10, 0x80, 0xFF, 0x8000, 0xFFFF, 0x80000000, MASK32)
+    yield from (word & 65535 for word in words if word >> 26 in (9, 10, 11, 12, 13, 14))
+    yield from joined_immediates(words)
+
+
 def check_direct_calls(library, direct_calls):
     callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
@@ -480,9 +487,15 @@ def check_direct_calls(library, direct_calls):
                     cases.extend((inputs, 0x210000, 0x08402588, base, fill, (), True)
                                  for inputs, _, _, _ in fixtures
                                  for fill in (0, 1, *INDIRECT_WITNESSES[:2]))
-        for inputs, sp, ra, result, seed, fields, supplemental in cases:
+        field_fixtures = FieldFixtures(directions, branch_input_words(call_instruction_profile(body)[0]))
+
+        def trials():
+            yield from ((index, None) for index in range(len(cases)))
+            yield from field_fixtures.supplemental(seen_branches)
+
+        for index, field in trials():
+            inputs, sp, ra, result, seed, fields, supplemental = cases[index]
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
-            decisions = set()
 
             def hooks(events):
                 memory = {
@@ -490,6 +503,10 @@ def check_direct_calls(library, direct_calls):
                     for offset, width, value in fields
                     for index, byte in enumerate(value.to_bytes(width, "little"))
                 }
+                if field is not None:
+                    address, width, value = field
+                    memory.update(((address + k) & MASK32, byte)
+                                  for k, byte in enumerate(value.to_bytes(width, "little")))
                 ordinal = 0
 
                 def read(at, width):
@@ -528,14 +545,17 @@ def check_direct_calls(library, direct_calls):
                 return read, write, call
 
             expected_events = []
+            decisions = BranchTrace(expected_events) if field is None else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
                                                 *hooks(expected_events))
             except (OutsideIndirectProfile, OutsideLoopProfile):
                 continue
+            if field is None:
+                field_fixtures.observe(index, decisions, seen_branches)
             new_call_witness = call_coverage.observe(expected_events)
             has_new_coverage = new_call_witness or bool(decisions - seen_branches)
-            if supplemental and not has_new_coverage and tested >= 5:
+            if (supplemental or field is not None) and not has_new_coverage and tested >= 5:
                 continue
             if library is not None:
                 actual_events = []
@@ -561,7 +581,8 @@ def check_direct_calls(library, direct_calls):
             comparisons += 1
             tested += 1
             seen_branches.update(decisions)
-            if seed is not None and tested >= 5 and directions <= seen_branches and not call_coverage.missing():
+            if ((seed is not None or field is not None) and tested >= 5
+                    and directions <= seen_branches and not call_coverage.missing()):
                 break
         missing_sites = call_coverage.missing()
         missing_branches = directions - seen_branches
@@ -709,9 +730,10 @@ def check_new_leaves(library, originals):
     for symbol, original in originals.items():
         if not symbol.startswith("mhx_"):
             continue
-        function = getattr(library, symbol)
-        function.argtypes = [ctypes.POINTER(Memory), ctypes.POINTER(Inputs)]
-        function.restype = ctypes.c_uint32
+        if library is not None:
+            function = getattr(library, symbol)
+            function.argtypes = [ctypes.POINTER(Memory), ctypes.POINTER(Inputs)]
+            function.restype = ctypes.c_uint32
         branches, branch_cases = branch_fixture_values(original)
         decisions = set()
         all_directions = required_branch_directions(original, branches)
@@ -746,14 +768,15 @@ def check_new_leaves(library, originals):
 
             expected_events = []
             expected = original_leaf(original, inputs, *memory_hooks(expected_events), decisions)
-            actual_events = []
-            read, write = memory_hooks(actual_events)
-            memory = Memory(0, READ(lambda _, address, width: read(address, width)),
-                            WRITE(lambda _, address, width, value: write(address, width, value)))
-            state = Inputs(*inputs)
-            actual = function(ctypes.byref(memory), ctypes.byref(state))
-            if actual != expected or actual_events != expected_events:
-                raise ValueError(f"Leaf behavior diverged for {symbol}, inputs {inputs}")
+            if library is not None:
+                actual_events = []
+                read, write = memory_hooks(actual_events)
+                memory = Memory(0, READ(lambda _, address, width: read(address, width)),
+                                WRITE(lambda _, address, width, value: write(address, width, value)))
+                state = Inputs(*inputs)
+                actual = function(ctypes.byref(memory), ctypes.byref(state))
+                if actual != expected or actual_events != expected_events:
+                    raise ValueError(f"Leaf behavior diverged for {symbol}, inputs {inputs}")
             cases += 1
             if uniform and decisions == all_directions:
                 break
@@ -1174,8 +1197,14 @@ def check_cop1_calls(library, bodies):
         integer_fields = (*gpr_pool, *small_constants,
                           *(value << 16 for value in small_constants))
         sp, ra = 0x210000, 0x08402588
+        field_fixtures = FieldFixtures(required, (*boundary_words, *pool, *branch_input_words(words)))
 
-        for i, incoming in enumerate(fixtures):
+        def trials():
+            yield from ((index, None) for index in range(len(fixtures)))
+            yield from field_fixtures.supplemental(seen_branches)
+
+        for i, field in trials():
+            incoming = fixtures[i]
             pointer = (INDIRECT_WITNESSES[(i - indirect_start) // 4]
                        if indirect_start <= i < indirect_stop else None)
             override_at, override_value = (overrides[i - indirect_stop]
@@ -1189,10 +1218,12 @@ def check_cop1_calls(library, bodies):
             fprs = tuple(available_float[(i + lane * 3) % len(available_float)] for lane in range(32))
             initial_condition = i & 1
             result = pointer if pointer is not None else gpr_pool[(i // 5 if alternate else i) % len(gpr_pool)]
-            decisions = set()
-
             def hooks(events):
                 memory = {}
+                if field is not None:
+                    address, width, value = field
+                    memory.update(((address + k) & MASK32, byte)
+                                  for k, byte in enumerate(value.to_bytes(width, "little")))
                 ordinal = 0
 
                 def initial_byte(at):
@@ -1238,11 +1269,14 @@ def check_cop1_calls(library, bodies):
                 return read, write, call
 
             expected_events = []
+            decisions = BranchTrace(expected_events) if field is None else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
                                                 *hooks(expected_events), floating=(fprs, initial_condition))
             except (OutsideCop1Profile, OutsideIndirectProfile, OutsideLoopProfile):
                 continue
+            if field is None:
+                field_fixtures.observe(i, decisions, seen_branches)
             has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
             if tested >= 5 and not has_new_coverage:
                 continue

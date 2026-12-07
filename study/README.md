@@ -48,6 +48,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   fixture that reaches a new branch direction or call site.
   Supplemental fixtures vary the return from individual calls and try
   full-width input constants assembled by adjacent PSP instructions.
+  When those cases leave a branch outcome uncovered, the checker uses
+  the original execution trace to vary individual input fields read
+  before that branch. It preserves the other inputs and mock responses.
   Functions with shared forward branch targets can use labeled C blocks so
   multiple paths share the same continuation. The translator checks that
   every modeled register read has a value on all incoming paths and emits
@@ -141,7 +144,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 90 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 93 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

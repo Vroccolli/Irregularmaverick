@@ -156,7 +156,7 @@ def write_cop1_results(values):
 
 def reconstruct_cop1(body):
     words = [word for word, in struct.iter_unpack("<I", body)]
-    if not 2 <= len(words) <= 48 or not any(map(has_cop1, words)) or sum(map(any_branch, words)) > 4:
+    if not 2 <= len(words) <= 96 or not any(map(has_cop1, words)) or sum(map(any_branch, words)) > 6:
         return None
     statements = translate_path(
         words, 0, INCOMING.copy(), run_words=translate_cop1, match_branch=any_branch,

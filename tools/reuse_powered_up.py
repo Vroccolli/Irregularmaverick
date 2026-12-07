@@ -116,7 +116,7 @@ def exact_candidates(hunter, powered, committed):
 
 def novel_candidates(hunter, excluded, mapped=None):
     for body, rows in hunter.items():
-        if not 8 <= len(body) <= 128:
+        if not 8 <= len(body) <= 384:
             continue
         if not address_independent(body):
             continue
@@ -140,7 +140,7 @@ def novel_candidates(hunter, excluded, mapped=None):
 
 def cop1_candidates(hunter, excluded, mapped):
     for body, rows in hunter.items():
-        if not 8 <= len(body) <= 192 or not address_independent(body):
+        if not 8 <= len(body) <= 384 or not address_independent(body):
             continue
         if not any(word >> 26 in (17, 49, 57) for word, in struct.iter_unpack("<I", body)):
             continue
@@ -179,7 +179,7 @@ def covered_call_candidates(wrappers, count, cache_path=None):
 
     cache = {}
     if cache_path is not None:
-        checker_files = ("check_c_batch.py", "call_control_flow.py")
+        checker_files = ("check_c_batch.py", "call_control_flow.py", "field_fixtures.py")
         version = digest(json.dumps([
             sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
         ]).encode())
@@ -255,6 +255,11 @@ def main():
         novel_candidates(hunter, completed | {row[0] for row in remaining}, mapped),
         key=lambda row: (bool(row[5]), row[3], -len(row[1]), row[0]),
     )
+    if args.apply and additional:
+        from check_c_batch import check_new_leaves
+
+        _, branch_gaps = check_new_leaves(None, {f"mhx_{row[0]}": row[4] for row in additional})
+        additional = [row for row in additional if not branch_gaps.get(f"mhx_{row[0]}")]
     excluded = completed | {row[0] for row in remaining} | {row[0] for row in additional}
     cop1 = sorted(cop1_candidates(hunter, excluded, mapped), key=lambda row: (-len(row[1]), row[0]))
     with (ROOT / "index/main-functions.csv").open(newline="", encoding="utf-8") as file:
@@ -275,6 +280,8 @@ def main():
     selected_cop1 = covered_cop1_candidates(cop1, needed_cop1) if needed_cop1 else []
     needed_wrappers = max(0, new_count - len(additional) - len(selected_cop1))
     coverage_cache = ROOT / "local" / "call-coverage-cache.json"
+    selected_leaf_addresses = {row[0] for row in selected_cop1}
+    wrappers = [row for row in wrappers if row[0] not in selected_leaf_addresses]
     selected_wrappers = covered_call_candidates(wrappers, needed_wrappers, coverage_cache) if needed_wrappers else []
     if len(additional) + len(selected_cop1) + len(selected_wrappers) < new_count:
         raise SystemExit("Fewer than 50 supported candidates remain for a future batch.")

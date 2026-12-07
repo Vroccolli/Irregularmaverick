@@ -222,7 +222,7 @@ def keep_used(statements, declarations):
 
 def reconstruct_straight_line(body):
     words = [word for word, in struct.iter_unpack("<I", body)]
-    if len(words) > 24 or words.pop(-2) != 0x03E00008:
+    if len(words) > 96 or words.pop(-2) != 0x03E00008:
         return None
     values = REGISTERS.copy()
     run = translate_run(enumerate(words, 1), values)
@@ -323,7 +323,7 @@ def translate_path(words, start, values, pending_slot=None, *, run_words=transla
 
 def reconstruct_branched(body):
     words = [word for word, in struct.iter_unpack("<I", body)]
-    if len(words) > 32 or not 1 <= sum(is_branch(word) for word in words) <= 3:
+    if len(words) > 96 or not 1 <= sum(is_branch(word) for word in words) <= 6:
         return None
     statements = translate_path(words, 0, REGISTERS.copy())
     if not statements:
