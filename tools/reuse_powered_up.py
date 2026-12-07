@@ -365,7 +365,7 @@ def main():
                 "source": source,
                 "body_bytes": len(body),
                 "psp_body_sha256": digest(body),
-                **({"framed_leaf": True} if not metadata else
+                **({"stack_context_leaf": True} if not metadata else
                    {"direct_call": metadata[0]} if len(metadata) == 1 else {"direct_calls": metadata}),
                 **({"call_register_context": True} if context else {}),
                 **({"cop1_call_context": True} if floating else {}),

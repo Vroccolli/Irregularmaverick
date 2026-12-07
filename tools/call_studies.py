@@ -122,9 +122,13 @@ def valid_stack_access(word, frame, saved_slots):
 
 def decode_context(body):
     words = tuple(word for word, in struct.iter_unpack("<I", body))
-    if not 4 <= len(words) <= 320 or words[-2] != 0x03E00008:
+    if not 2 <= len(words) <= 320 or words[-2] != 0x03E00008:
         return None
-    if words[0] >> 16 != 0x27BD or words[-1] >> 16 != 0x27BD:
+    if words[0] >> 16 != 0x27BD:
+        if len(words) <= 192 and not any(map(is_link_call, words)):
+            return words, 0, {}, [], len(words) - 2, []
+        return None
+    if len(words) < 4 or words[-1] >> 16 != 0x27BD:
         return None
     frame = words[-1] & 0xFFFF
     if not 8 <= frame <= 1024 or frame % 8 or immediate_signed(words[0] & 0xFFFF) != -frame:
@@ -504,7 +508,7 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
             expanded = statements is None
             if expanded and current_context:
                 multiple_exits = current_context[0].count(0x03E00008) > 1
-                if not multiple_exits:
+                if current_context[1] and not multiple_exits:
                     if not floating and not indirect:
                         statements = translate_context(current_context, address)
                     statements = statements or translate_conditional_context(current_context, address, floating)

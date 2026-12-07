@@ -68,6 +68,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   reserve space on the PSP stack and make no nested calls. It checks
   stack reads and writes, the return value, and restoration of the
   incoming stack pointer and saved integer registers.
+  Leaves without a local stack frame can use this comparison for incoming
+  stack arguments, backward branches, and instructions in the return
+  delay slot.
 - **Register-indirect calls.** The checker verifies the original JALR
   instruction and its target register. The C captures the register before
   writing the link and running the delay slot. Each recorded site must
@@ -144,7 +147,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 93 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 96 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

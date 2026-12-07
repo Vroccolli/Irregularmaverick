@@ -15,6 +15,7 @@ from call_control_flow import LOOP_VISITS
 from compare_builds import BASE, psp_text
 from field_fixtures import BranchTrace, FieldFixtures
 from mapped_text import MappedText
+from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
 
 
@@ -80,9 +81,9 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
             if entry["psp_import_stub"] != "false" or int(entry["body_bytes"]) != size:
                 raise ValueError(f"{address} does not match the main-game index")
             calls = [row["direct_call"]] if "direct_call" in row else row.get("direct_calls")
-            if row.get("framed_leaf"):
+            if row.get("framed_leaf") or row.get("stack_context_leaf"):
                 if calls is not None or not row.get("call_register_context"):
-                    raise ValueError(f"{address} has inconsistent framed leaf evidence")
+                    raise ValueError(f"{address} has inconsistent leaf stack-context evidence")
                 calls = []
             data_relocations = row.get("data_relocations", ())
             original = original_at(hunter, address, size, calls, data_relocations)
@@ -125,12 +126,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     library_path = (args.output_dir / f"study-through-{args.through:03}.dll").resolve()
-    subprocess.run(
-        [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
-         "-ffp-contract=off", "-shared", "-Wl,--no-undefined", "-Wl,--export-all-symbols",
-         "-o", str(library_path), *sorted(source_paths), "-lm"],
-        cwd=ROOT, check=True,
-    )
+    build_library(args.cc, ROOT, source_paths, library_path)
     library = ctypes.CDLL(str(library_path))
     for row in functions.values():
         getattr(library, row["symbol"])

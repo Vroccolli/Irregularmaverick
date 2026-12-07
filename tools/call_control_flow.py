@@ -15,7 +15,7 @@ def frame_epilogues(words, frame, restores):
         if word != 0x03E00008:
             continue
         start = pc - len(restores)
-        if start < 1 or pc + 1 >= len(words) or words[pc + 1] != (0x27BD0000 | frame):
+        if start < bool(frame) or pc + 1 >= len(words) or (frame and words[pc + 1] != (0x27BD0000 | frame)):
             return None
         loads = words[start:pc]
         if any(word >> 21 != 0x8FBD0000 >> 21 for word in loads):
@@ -31,13 +31,14 @@ def frame_epilogues(words, frame, restores):
 def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
                       constant_branch, relocated_target, volatile):
     words, frame, saves, restores, restore_start, calls = decoded
+    entry = int(bool(frame))
     branch_match = any_branch if floating else is_branch
     branch_decode = select_branch if floating else branch_condition
     translate = translate_cop1 if floating else translate_run
     branches = {pc: pc + 1 + immediate_signed(words[pc] & 65535)
-                for pc in range(1, restore_start) if branch_match(words[pc])}
-    last_save = max(saves, default=0)
-    if not branches or last_save >= min(branches):
+                for pc in range(entry, restore_start) if branch_match(words[pc])}
+    last_save = max(saves, default=entry - 1)
+    if branches and last_save >= min(branches):
         return None
     exits = frame_epilogues(words, frame, restores)
     if exits is None:
@@ -55,9 +56,11 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         return None
     saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg != 31}
     slots = {slot for _, slot in restores}
+    if not frame and any(not valid_stack_access(words[pc + 1], frame, slots) for pc in epilogues):
+        return None
     if any(pc not in saves and pc not in epilogues and pc not in interiors
            and not valid_stack_access(word, frame, slots)
-           for pc, word in enumerate(words[1:restore_start], 1)):
+           for pc, word in enumerate(words[entry:restore_start], entry)):
         return None
 
     context = "in->base." if floating else "in->"
@@ -130,8 +133,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         return ((pc + 1, available if pc in saves else available | writes(pc)),)
 
     # Intersect predecessor states until back edges no longer remove definitions.
-    states = {1: initial}
-    pending = {1}
+    states = {entry: initial}
+    pending = {entry}
     while pending:
         pc = pending.pop()
         for at, available in successors(pc, states[pc]):
@@ -157,7 +160,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         out.extend(emitted)
         return True
 
-    for pc in range(1, restore_start + 1):
+    for pc in range(entry, restore_start + 1):
         if pc not in states:
             continue
         available = states[pc].copy()
@@ -166,6 +169,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         if pc in loop_heads:
             statements.append(f"if (++visits_{pc} > {LOOP_VISITS}u) abort();")
         if pc in epilogues:
+            if not frame and not instruction(pc + 1, available, statements):
+                return None
             if 2 not in available:
                 return None
             statements.extend(f"(void)memory->read(memory->context, sp + {slot}u, 4u);"
