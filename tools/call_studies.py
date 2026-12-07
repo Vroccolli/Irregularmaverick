@@ -3,7 +3,7 @@
 import struct
 
 from call_control_flow import control_flow_body
-from extended_call import EXTENDED_ARGUMENTS
+from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER
 
 from compare_builds import BASE
 from cop1_studies import (
@@ -93,7 +93,7 @@ typedef struct {
 #endif
 """
 
-SAVED_REGISTERS = {*range(16, 24), 31}
+SAVED_REGISTERS = {*range(16, 24), 30, 31}
 STACK_LOADS = {32: 1, 33: 2, 35: 4, 36: 1, 37: 2, 49: 4}
 STACK_STORES = {40: 1, 41: 2, 43: 4, 57: 4}
 
@@ -116,14 +116,13 @@ def valid_stack_access(word, frame, saved_slots):
     if offset < 0 or offset % width:
         return False
     if limit <= frame:
-        return all(not (offset < slot + 4 and slot < limit) for slot in saved_slots)
-    # o32 places additional incoming arguments after the four register home slots.
-    return opcode in STACK_LOADS and frame + 16 <= offset and limit <= frame + 80
+        return opcode in STACK_LOADS or all(not (offset < slot + 4 and slot < limit) for slot in saved_slots)
+    return opcode in STACK_LOADS and frame <= offset and limit <= frame + 80
 
 
 def decode_context(body):
     words = tuple(word for word, in struct.iter_unpack("<I", body))
-    if not 2 <= len(words) <= 320 or words[-2] != 0x03E00008:
+    if not 2 <= len(words) <= 512 or words[-2] != 0x03E00008:
         return None
     if words[0] >> 16 != 0x27BD:
         if len(words) <= 192 and not any(map(is_link_call, words)):
@@ -153,7 +152,7 @@ def decode_context(body):
         if word >> 26 == 43 and word >> 21 & 31 == 29 and slots.get(reg) == slot:
             saves[pc] = (reg, slot)
     calls = [pc for pc, word in enumerate(words[:restore_start]) if is_link_call(word)]
-    if (len(saves) != len(slots) or dict(saves.values()) != slots or len(calls) > 24
+    if (len(saves) != len(slots) or dict(saves.values()) != slots or len(calls) > 40
             or calls and (31 not in slots or max(saves) >= calls[0] or calls[-1] + 1 >= restore_start
                           or any(next_call - call < 2 for call, next_call in zip(calls, calls[1:])))):
         return None
@@ -448,7 +447,9 @@ def reconstruct_call(decoded, address):
 
 
 def call_source(rows):
-    if any(context == EXTENDED_ARGUMENTS for _, _, context, _ in rows):
+    if any(context == FRAME_POINTER for _, _, context, _ in rows):
+        header = "frame_pointer.h"
+    elif any(context == EXTENDED_ARGUMENTS for _, _, context, _ in rows):
         header = "extended_call.h"
     elif any(floating for _, _, _, floating in rows):
         header = "cop1_call.h"
@@ -458,7 +459,12 @@ def call_source(rows):
     if any("abort();" in statement for _, statements, _, _ in rows for statement in statements):
         lines.append("#include <stdlib.h>")
     for symbol, statements, context, floating in rows:
-        if context == EXTENDED_ARGUMENTS:
+        if context == FRAME_POINTER:
+            if floating:
+                environment, inputs = "mhx_extended_cop1_environment", "mhx_frame_pointer_cop1_inputs"
+            else:
+                environment, inputs = "mhx_extended_environment", "const mhx_frame_pointer_inputs"
+        elif context == EXTENDED_ARGUMENTS:
             if floating:
                 environment, inputs = "mhx_extended_cop1_environment", "mhx_extended_cop1_inputs"
             else:
@@ -512,11 +518,13 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                 current_classic = decode_frame(projected_body) if not indirect else None
                 current_context = decode_context(projected_body)
             floating = any(map(has_cop1, words))
-            statements = reconstruct_call(current_classic, address) if current_classic and not floating else None
+            frame_pointer = current_context and any(reg == 30 for reg, _ in current_context[3])
+            statements = (reconstruct_call(current_classic, address)
+                          if current_classic and not (floating or frame_pointer) else None)
             expanded = statements is None
             if expanded and current_context:
                 multiple_exits = current_context[0].count(0x03E00008) > 1
-                if current_context[1] and not multiple_exits:
+                if current_context[1] and not (multiple_exits or frame_pointer):
                     if not floating and not indirect:
                         statements = translate_context(current_context, address)
                     statements = statements or translate_conditional_context(current_context, address, floating)
@@ -526,10 +534,12 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                         is_indirect_call=is_indirect_call, constant_branch=constant_branch,
                         relocated_target=relocated_target, volatile=VOLATILE,
                     )
-                    compact = control_flow_body(current_context, address, floating, **options)
+                    compact = control_flow_body(current_context, address, floating, extended=bool(frame_pointer), **options)
                     if compact and (not statements or len(compact) < len(statements)):
                         statements = compact
-                    if not statements:
+                        if frame_pointer:
+                            expanded = FRAME_POINTER
+                    if not statements and not frame_pointer:
                         statements = control_flow_body(
                             current_context, address, floating, extended=True, **options,
                         )

@@ -42,6 +42,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   the comparison checks all eight integer argument words at each modeled
   call, including register changes in the delay slot.
   [MIPS EABI register usage](https://dyncall.org/r1.3/manual.pdf#page=76)
+- **Frame-pointer saves.** When a routine saves GPR 30, the checker supplies
+  its incoming value and checks that the original restores it alongside the
+  other saved registers. Reads of saved slots and incoming stack words are
+  compared at their original addresses and widths.
 - **Conditional calls.** Fixed-frame routines may branch around calls or
   choose between call sites. The checker compares the ordered call sites
   actually reached in a fixture and requires coverage of every recorded
@@ -157,7 +161,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 99 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 102 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

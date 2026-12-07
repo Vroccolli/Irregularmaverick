@@ -14,7 +14,7 @@ from pathlib import Path
 from call_studies import COP1_CALL_HEADER, CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
 from cop1_studies import HEADER as COP1_HEADER, cop1_source, reconstruct_cop1
-from extended_call import EXTENDED_ARGUMENTS, HEADER as EXTENDED_CALL_HEADER
+from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, FRAME_POINTER_HEADER, HEADER as EXTENDED_CALL_HEADER
 from leaf_studies import (
     HEADER, candidate_source, is_branch, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
@@ -199,7 +199,7 @@ def covered_call_candidates(wrappers, count, cache_path=None):
         if len(selected) == count:
             break
         address, _, _, sites, context, projected, _, floating = candidate
-        if (floating or context == EXTENDED_ARGUMENTS or any("target_register" in site for site in sites)
+        if (floating or context in (EXTENDED_ARGUMENTS, FRAME_POINTER) or any("target_register" in site for site in sites)
                 or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
             key = digest(json.dumps([address, sites, context, floating, digest(projected)],
                                     sort_keys=True).encode())
@@ -370,7 +370,8 @@ def main():
                 **({"stack_context_leaf": True} if not metadata else
                    {"direct_call": metadata[0]} if len(metadata) == 1 else {"direct_calls": metadata}),
                 **({"call_register_context": True} if context else {}),
-                **({EXTENDED_ARGUMENTS: True} if context == EXTENDED_ARGUMENTS else {}),
+                **({EXTENDED_ARGUMENTS: True} if context in (EXTENDED_ARGUMENTS, FRAME_POINTER) else {}),
+                **({FRAME_POINTER: True} if context == FRAME_POINTER else {}),
                 **({"cop1_call_context": True} if floating else {}),
                 **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
                    if data_relocations else {}),
@@ -379,7 +380,9 @@ def main():
                           source: call_source(new_sources)})
         if any(context for _, _, context, _ in new_sources):
             generated["src/mhx/call_context.h"] = CONTEXT_HEADER.encode()
-        extended = any(context == EXTENDED_ARGUMENTS for _, _, context, _ in new_sources)
+        if any(context == FRAME_POINTER for _, _, context, _ in new_sources):
+            generated["src/mhx/frame_pointer.h"] = FRAME_POINTER_HEADER.encode()
+        extended = any(context in (EXTENDED_ARGUMENTS, FRAME_POINTER) for _, _, context, _ in new_sources)
         if extended:
             generated["src/mhx/extended_call.h"] = EXTENDED_CALL_HEADER.encode()
         if extended or any(floating for _, _, _, floating in new_sources):

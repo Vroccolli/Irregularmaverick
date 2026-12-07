@@ -1,6 +1,7 @@
 """Inputs and callbacks for studies that use all eight argument registers."""
 
 EXTENDED_ARGUMENTS = "extended_arguments"
+FRAME_POINTER = "frame_pointer"
 
 HEADER = """#ifndef MHX_EXTENDED_CALL_H
 #define MHX_EXTENDED_CALL_H
@@ -30,6 +31,25 @@ typedef struct {
                  const uint32_t arguments[8], const mhx_floating_registers *floating_in,
                  mhx_call_registers *returned, mhx_floating_return *floating_out);
 } mhx_extended_cop1_environment;
+
+#endif
+"""
+
+FRAME_POINTER_HEADER = """#ifndef MHX_FRAME_POINTER_H
+#define MHX_FRAME_POINTER_H
+
+#include "extended_call.h"
+
+typedef struct {
+    mhx_call_inputs base;
+    uint32_t saved[9];
+    uint32_t extra[4];
+} mhx_frame_pointer_inputs;
+
+typedef struct {
+    mhx_frame_pointer_inputs base;
+    mhx_floating_registers floating;
+} mhx_frame_pointer_cop1_inputs;
 
 #endif
 """

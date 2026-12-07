@@ -67,7 +67,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     context = "in->base." if floating else "in->"
     parameters = {reg: name.replace("in->", f"{context}base.registers.")
                   for reg, name in REGISTERS.items() if reg}
-    parameters.update({reg: f"{context}saved[{reg - 16}]" for reg in saved})
+    parameters.update({reg: f"{context}saved[{8 if reg == 30 else reg - 16}]" for reg in saved})
     if extended:
         parameters.update({reg: f"{context}extra[{reg - 8}]" for reg in range(8, 12)})
     parameters[31] = f"{context}base.ra"
