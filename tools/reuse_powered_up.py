@@ -1,0 +1,225 @@
+"""Transfer address-independent C studies whose PSP bodies match exactly."""
+
+import argparse
+import csv
+import hashlib
+import json
+import re
+import struct
+import subprocess
+from collections import defaultdict
+from pathlib import Path
+
+from compare_builds import BASE, psp_text
+from leaf_studies import HEADER, candidate_source, reconstruct
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BATCH_SIZE = 50
+PINNED_ELFS = (
+    "b09b44b822b3159a3cfbe320e9556428f1e525b16497f6e7767b34e84134868a",
+    "fa6fcb100ca8f626d76963402d8a30865c2387138a5e0d9eef5baf36b5ce2a2f",
+)
+LOCAL_INCLUDE = re.compile(rb'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def address_independent(body):
+    for offset, (word,) in enumerate(struct.iter_unpack("<I", body)):
+        opcode = word >> 26
+        rs = (word >> 21) & 31
+        if opcode in (2, 3) or (opcode == 0 and word & 63 == 9):
+            return False
+        if opcode == 0 and word & 63 == 8 and rs != 31:
+            return False
+        if opcode in (1, 4, 5, 6, 7, 20, 21, 22, 23) or (
+            opcode in (16, 17, 18) and rs == 8
+        ):
+            displacement = struct.unpack("<h", struct.pack("<H", word & 0xFFFF))[0]
+            if not 0 <= offset + 1 + displacement < len(body) // 4:
+                return False
+    return True
+
+
+def indexed_bodies(elf, ranges):
+    _, text_start, text, relocations, _ = elf
+    relocated = {location for location, kind in relocations if kind & 255}
+    bodies = defaultdict(list)
+    with ranges.open(newline="", encoding="utf-8") as file:
+        for row in csv.DictReader(file):
+            address = int(row["address"], 16)
+            size = int(row["body_bytes"])
+            start = address - BASE
+            relative = start - text_start
+            if not (size >= 8 and size % 4 == 0 and 0 <= relative <= len(text) - size):
+                continue
+            body = text[relative:relative + size]
+            clean = all(at not in relocated for at in range(start, start + size, 4))
+            bodies[body].append((address, clean))
+    return bodies
+
+
+def committed_source_files(git, powered_repo):
+    command = [git, "-C", str(powered_repo)]
+    commit = subprocess.check_output([*command, "rev-parse", "HEAD"], text=True).strip()
+    tree = subprocess.check_output([*command, "ls-tree", "-r", commit, "src"], text=True)
+    files = {}
+    for line in tree.splitlines():
+        spec, filename = line.split("\t")
+        _, kind, object_id = spec.split()
+        if kind == "blob":
+            files[filename] = object_id
+    return commit, files
+
+
+def source_closure(powered_repo, committed, path, files):
+    if path in files:
+        return
+    contents = (powered_repo / path).read_bytes()
+    blob = hashlib.sha1(f"blob {len(contents)}\0".encode() + contents).hexdigest()
+    # Git's text checkout can expand line endings. Copy the committed bytes.
+    if committed[path] != blob:
+        contents = contents.replace(b"\r\n", b"\n")
+        blob = hashlib.sha1(f"blob {len(contents)}\0".encode() + contents).hexdigest()
+    if committed[path] != blob:
+        raise ValueError(f"Working file differs from the upstream commit: {path}")
+    files[path] = contents
+    for match in LOCAL_INCLUDE.finditer(contents):
+        dependency = Path(match.group(1).decode("ascii"))
+        if dependency.name != str(dependency) or dependency.suffix != ".h":
+            raise ValueError(f"Include is outside the source snapshot: {path}: {dependency}")
+        source_closure(powered_repo, committed, f"src/{dependency.name}", files)
+
+
+def exact_candidates(hunter, powered, committed):
+    for body, local in hunter.items():
+        remote = powered.get(body, ())
+        if len(local) != 1 or len(remote) != 1 or not local[0][1] or not remote[0][1]:
+            continue
+        if not address_independent(body):
+            continue
+        hunter_address, powered_address = f"{local[0][0]:08x}", f"{remote[0][0]:08x}"
+        symbols = [f"{prefix}_{powered_address}" for prefix in ("study", "boundary")]
+        sources = [symbol for symbol in symbols if f"src/{symbol}.c" in committed]
+        if len(sources) == 1:
+            yield hunter_address, powered_address, sources[0], body
+
+
+def novel_candidates(hunter, excluded):
+    for body, rows in hunter.items():
+        if len(body) not in (8, 16):
+            continue
+        statements = reconstruct(body)
+        if statements:
+            for entry, clean in rows:
+                address = f"{entry:08x}"
+                if clean and address not in excluded:
+                    yield address, body, statements
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hunter-x", type=Path, required=True)
+    parser.add_argument("--powered-up", type=Path, required=True)
+    parser.add_argument("--powered-repo", type=Path, required=True)
+    parser.add_argument("--ranges-dir", type=Path, required=True)
+    parser.add_argument("--git", default="git")
+    parser.add_argument("--apply", action="store_true", help="Write the next complete batch.")
+    args = parser.parse_args()
+
+    hunter_elf = psp_text(args.hunter_x)
+    powered_elf = psp_text(args.powered_up)
+    if (hunter_elf[0], powered_elf[0]) != PINNED_ELFS:
+        raise SystemExit("Executable hashes do not match the two retail study inputs.")
+    hunter = indexed_bodies(hunter_elf, args.ranges_dir / "hunter-x-ranges.csv")
+    powered = indexed_bodies(powered_elf, args.ranges_dir / "powered-up-ranges.csv")
+    commit, committed = committed_source_files(args.git, args.powered_repo)
+    manifests = sorted((ROOT / "study").glob("batch-*.json"))
+    completed = {row["hunter_x_address"] for path in manifests
+                 for row in json.loads(path.read_text(encoding="utf-8"))["functions"]}
+    candidates = sorted(exact_candidates(hunter, powered, committed), key=lambda row: (-len(row[3]), row[0]))
+    remaining = [row for row in candidates if row[0] not in completed]
+    additional = sorted(
+        novel_candidates(hunter, completed | {row[0] for row in remaining}),
+        key=lambda row: (-len(row[1]), row[0]),
+    )
+    print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
+    print(f"{len(additional)} additional address-listed leaf reconstructions available")
+    if not args.apply:
+        return
+    new_count = max(0, BATCH_SIZE - len(remaining))
+    if len(additional) < new_count:
+        raise SystemExit(f"{len(remaining) + len(additional)} supported candidates remain for a future batch.")
+
+    files = {}
+    functions = []
+    for hx, pu, symbol, body in remaining[:BATCH_SIZE]:
+        path = f"src/{symbol}.c"
+        source_closure(args.powered_repo, committed, path, files)
+        if not re.search(rb"\b" + symbol.encode() + rb"\s*\([^;{}]*\)\s*\{", files[path]):
+            raise ValueError(f"Could not find the expected implementation in {path}")
+        functions.append({
+            "hunter_x_address": hx,
+            "powered_up_address": pu,
+            "kind": "powered-up",
+            "symbol": symbol,
+            "source": f"src/powered-up/{symbol}.c",
+            "body_bytes": len(body),
+            "psp_body_sha256": digest(body),
+        })
+
+    number = len(manifests) + 1
+    file_pins = {}
+    source_dir = ROOT / "src/powered-up"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    for original, contents in sorted(files.items()):
+        destination = source_dir / Path(original).name
+        if destination.exists() and destination.read_bytes() != contents:
+            raise ValueError(f"Refusing to overwrite an edited source file: {destination}")
+        if not destination.exists():
+            destination.write_bytes(contents)
+        file_pins[destination.relative_to(ROOT).as_posix()] = digest(contents)
+
+    if new_count:
+        new_sources = []
+        source = f"src/mhx/batch-{number:03}.c"
+        for address, body, statements in additional[:new_count]:
+            symbol = f"mhx_{address}"
+            new_sources.append((symbol, statements))
+            functions.append({
+                "hunter_x_address": address,
+                "kind": "new",
+                "symbol": symbol,
+                "source": source,
+                "body_bytes": len(body),
+                "psp_body_sha256": digest(body),
+            })
+        for path, contents in (("src/mhx/leaf.h", HEADER.encode()),
+                               (source, candidate_source(new_sources))):
+            target = ROOT / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists() and target.read_bytes() != contents:
+                raise ValueError(f"Refusing to overwrite an edited source file: {target}")
+            target.write_bytes(contents)
+            file_pins[path] = digest(contents)
+
+    manifest = {
+        "batch": number,
+        "powered_rock_commit": commit,
+        "hunter_x_elf_sha256": hunter_elf[0],
+        "powered_up_elf_sha256": powered_elf[0],
+        "files_sha256": file_pins,
+        "functions": functions,
+    }
+    out = ROOT / "study" / f"batch-{manifest['batch']:03}.json"
+    out.parent.mkdir(exist_ok=True)
+    with out.open("x", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(manifest, indent=2) + "\n")
+    print(f"Wrote {len(functions)} C studies to {out}")
+
+
+if __name__ == "__main__":
+    main()

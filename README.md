@@ -6,6 +6,32 @@ on the USA PSP disc (ULUS-10068).
 The [Powered Up comparison](comparison/README.md) maps 1,087 matching
 function bodies between the two retail games after masking relocation operands.
 
+<!-- study-progress:start -->
+
+## C study progress
+
+[Interactive function treemap](study/function-treemap.html) · [Study workflow](study/README.md)
+
+| Status | Functions | Original body bytes | Share of study functions |
+| --- | ---: | ---: | ---: |
+| C reused from Powered Up | 115 | 10,820 | 1.79% |
+| C reconstructed for Maverick Hunter X | 35 | 512 | 0.54% |
+| Awaiting C | 6,277 | 1,660,336 | 97.67% |
+| PSP import stub | 176 | 1,408 | Excluded |
+| **Total eligible** | **6,427** | **1,671,668** | **100.00%** |
+
+| Batch | Powered Up reuse | New C | Integrated test |
+| --- | ---: | ---: | --- |
+| [001](study/batch-001.json) | 50 | 0 | [Passed](study/check-001.json) |
+| [002](study/batch-002.json) | 50 | 0 | [Passed](study/check-002.json) |
+| [003](study/batch-003.json) | 15 | 35 | [Passed](study/check-003.json) |
+
+Each batch contains 50 functions. The integration checks link the study C
+with strict warnings and run the bounded behavior comparisons documented in
+the study workflow. These are host-side checks.
+
+<!-- study-progress:end -->
+
 ## Results
 
 | Executable | Indexed entries | PSP import stubs | Functions excluding stubs | Total body bytes excluding stubs |

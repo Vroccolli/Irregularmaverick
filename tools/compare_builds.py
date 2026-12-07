@@ -16,7 +16,7 @@ MIN_SIZE = 64
 MASKS = {1: 0xffff0000, 2: 0, 4: 0xfc000000, 5: 0xffff0000, 6: 0xffff0000}
 
 
-def load(path, ranges_path):
+def psp_text(path):
     data = path.read_bytes()
     assert data[:7] == b"\x7fELF\x01\x01\x01"
     assert struct.unpack_from("<HH", data, 16) == (0xffa0, 8)
@@ -31,11 +31,20 @@ def load(path, ranges_path):
         headers[label] = entry
     _, _, _, addr, offset, length, *_ = headers[".text"]
     text = data[offset:offset + length]
-    normalized = bytearray(text)
     reloc = headers[".rel.text"]
     assert reloc[1] == 0x700000a0 and reloc[5] % 8 == 0
+    relocations = tuple(struct.iter_unpack("<II", data[reloc[4]:reloc[4] + reloc[5]]))
+    imports = {key.split(".")[-1]: entry[5] // 8
+               for key, entry in headers.items() if key.startswith(".sceStub.text.")}
+    return hashlib.sha256(data).hexdigest(), addr, text, relocations, imports
+
+
+def load(path, ranges_path):
+    digest, addr, text, relocations, imports = psp_text(path)
+    length = len(text)
+    normalized = bytearray(text)
     kinds = Counter()
-    for location, info in struct.iter_unpack("<II", data[reloc[4]:reloc[4] + reloc[5]]):
+    for location, info in relocations:
         assert not (info & 0xff00) and addr <= location < addr + length and location % 4 == 0
         kind = info & 0xff
         kinds[kind] += 1
@@ -60,10 +69,8 @@ def load(path, ranges_path):
             sizes["size_filtered_candidates"] += 1
             raw_hashes[text[rel:rel + size]].append(entry)
             normalized_hashes[bytes(normalized[rel:rel + size])].append(entry)
-    imports = {key.split(".")[-1]: entry[5] // 8
-               for key, entry in headers.items() if key.startswith(".sceStub.text.")}
     return {
-        "sha256": hashlib.sha256(data).hexdigest(),
+        "sha256": digest,
         "relocations": dict(kinds),
         "sizes": dict(sizes),
         "raw": raw_hashes,

@@ -1,0 +1,66 @@
+# C study workflow
+
+The study targets Maverick Hunter X's main executable, `BOOT.BIN` (ULUS-10068).
+Each batch has 50 functions. Its manifest records the analysis addresses,
+original byte counts and hashes, C symbols, source files, and source hashes.
+The [treemap](function-treemap.html) uses original body bytes for its area and
+purple for copied Powered Up studies. Green marks C reconstructed for this
+game. Download the HTML and open it locally to inspect and filter the map.
+
+## What the checks verify
+
+- **Powered Up reuse.** The same contiguous body must occur uniquely among the
+  indexed candidates for each game. Bodies with relocations, position-dependent
+  direct transfers, or indirect jumps other than return are excluded. Copied
+  translation units and their headers are pinned against the recorded
+  PoweredRock Git commit. The C keeps its upstream symbol, and the manifest
+  maps that symbol to the Maverick Hunter X address.
+- **New C.** Straight-line leaf implementations cover the incoming argument
+  and return values and the ordered, width-specific memory operations. The
+  selected routines include field reads, field writes, and read-add-write
+  operations. The comparison runs the PSP words and the compiled C on the
+  same fixtures, including unsigned wraparound. It checks the resulting
+  return value and the ordered memory trace.
+- **Integration.** After a full batch is present, the checker compares original
+  bodies and source pins, links the current and prior batches with strict
+  compiler warnings and unresolved symbols treated as errors, and resolves
+  every registered C symbol. The bounded tests include two reused packet
+  writers at three starting addresses and five fixtures per newly
+  reconstructed leaf. The checker records the actual counts in each receipt.
+
+The linked library is a host-side study artifact. The original guest calling
+conventions and full gameplay behavior are outside these tests. The copied
+functions have exact original-byte and build evidence. Fresh native
+behavior comparisons cover the two packet writers identified by the receipts
+and the new leaves.
+
+## Reproduce the study
+
+Prepare both owned PSP executables and the three contiguous-range exports
+using the [comparison instructions](../comparison/README.md). From the
+repository root in PowerShell, point the paths at your local binaries,
+PoweredRock checkout, Python installation, and native GCC.
+
+```powershell
+$hunter = './local/disc/PSP_GAME/SYSDIR/BOOT.BIN'
+$poweredRepo = 'C:/path/to/PoweredRock'
+$powered = "$poweredRepo/local/binaries/ULUS10091/main.elf"
+$ranges = './local/comparison-ranges'
+$git = 'C:/Program Files/Git/cmd/git.exe'
+$gcc = 'C:/Strawberry/c/bin/gcc.exe'
+
+# Report available exact reuse and supported leaf candidates.
+python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
+    --powered-repo $poweredRepo --ranges-dir $ranges --git $git
+
+# Add --apply to the command above to write the next batch of 50.
+# Run the integration check after completing a batch, adjusting --through.
+python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
+    --through 3 --output-dir ./local/build --cc $gcc --record
+
+python -B ./tools/build_study_view.py
+```
+
+Batch manifests, check receipts, the README tables, and the map are generated
+artifacts. This workflow note is maintained manually. Extracted executables,
+Ghidra projects, and native test builds stay in the ignored `local/` directory.
