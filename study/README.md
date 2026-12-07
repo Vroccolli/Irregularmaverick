@@ -46,6 +46,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   For paths the initial fixtures miss, the checker varies nearby memory
   fields and mocked call results independently, and compares each additional
   fixture that reaches a new branch direction or call site.
+  Functions with shared forward branch targets can use labeled C blocks so
+  multiple paths share the same continuation. The translator checks that
+  every modeled register read has a value on all incoming paths and emits
+  each delay slot at the branch or call that controls it.
 - **Register-indirect calls.** The checker verifies the original JALR
   instruction and its target register. The C captures the register before
   writing the link and running the delay slot. Each recorded site must
@@ -120,7 +124,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 57 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 78 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

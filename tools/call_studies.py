@@ -2,6 +2,8 @@
 
 import struct
 
+from call_control_flow import forward_call_body
+
 from compare_builds import BASE
 from cop1_studies import (
     FP_CONDITION, any_branch as cop1_branch, has_cop1, select_branch as cop1_select, translate_cop1,
@@ -499,6 +501,14 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                 if not floating and not indirect:
                     statements = translate_context(current_context, address)
                 statements = statements or translate_conditional_context(current_context, address, floating)
+                if not statements or len(statements) > 250:
+                    compact = forward_call_body(
+                        current_context, address, floating, valid_stack_access=valid_stack_access,
+                        is_indirect_call=is_indirect_call, constant_branch=constant_branch,
+                        relocated_target=relocated_target, volatile=VOLATILE,
+                    )
+                    if compact and (not statements or len(compact) < len(statements)):
+                        statements = compact
             if statements:
                 direct_targets = dict(zip(direct, targets))
                 metadata = [

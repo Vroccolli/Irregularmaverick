@@ -1,0 +1,174 @@
+"""Reconstruct fixed-frame PSP callers with shared forward branch targets."""
+
+from cop1_studies import FP_CONDITION, any_branch, select_branch, translate_cop1
+from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, translate_run
+
+
+def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
+                      constant_branch, relocated_target, volatile):
+    words, frame, saves, restores, restore_start, calls = decoded
+    branch_match = any_branch if floating else is_branch
+    branch_decode = select_branch if floating else branch_condition
+    translate = translate_cop1 if floating else translate_run
+    branches = {pc: pc + 1 + immediate_signed(words[pc] & 65535)
+                for pc in range(1, restore_start) if branch_match(words[pc])}
+    if not branches or max(saves) >= min(branches):
+        return None
+    controls = set(saves) | set(calls) | branches.keys() | {restore_start}
+    delays = {pc + 1 for pc in (*calls, *branches)}
+    if controls & delays or any(not pc + 1 < target <= restore_start or target in delays
+                                for pc, target in branches.items()):
+        return None
+    saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg != 31}
+    slots = {slot for _, slot in restores}
+    if any(pc not in saves and not valid_stack_access(word, frame, slots)
+           for pc, word in enumerate(words[1:restore_start], 1)):
+        return None
+
+    context = "in->base." if floating else "in->"
+    parameters = {reg: name.replace("in->", f"{context}base.registers.")
+                  for reg, name in REGISTERS.items() if reg}
+    parameters.update({reg: f"{context}saved[{reg - 16}]" for reg in saved})
+    parameters[31] = f"{context}base.ra"
+    names = {reg: f"gpr[{reg}]" for reg in range(1, 32)}
+    names.update({0: "0u", 29: "sp"})
+    statements = [
+        "const mhx_memory *memory = &environment->memory;",
+        f"uint32_t sp = {context}base.sp - {frame}u;",
+        "uint32_t gpr[32] = {",
+        *(f"    [{reg}] = {value}," for reg, value in parameters.items()),
+        "};",
+    ]
+    initial = {0, 29, *parameters}
+    if floating:
+        names.update({32 + reg: f"fpr[{reg}]" for reg in range(32)})
+        names[FP_CONDITION] = "condition"
+        initial.update(range(32, 65))
+        statements.extend([
+            "uint32_t fpr[32];",
+            "uint32_t condition = in->floating.condition;",
+            "memcpy(fpr, in->floating.fpr, sizeof fpr);",
+        ])
+
+    states = {1: initial}
+    labels = set()
+    modified = set()
+
+    def reach(at, available):
+        if at in states:
+            states[at].intersection_update(available)
+        else:
+            states[at] = available.copy()
+
+    def instruction(pc, available, out):
+        values = {reg: names[reg] for reg in available}
+        run = translate([(pc + 1, words[pc])], values, saved)
+        if not run:
+            return False
+        emitted, declarations, _, _ = run
+        if declarations:
+            [(position, temporary)] = declarations
+            [reg] = [reg for reg, value in values.items() if value == temporary]
+            source = emitted[position].removeprefix(f"uint32_t {temporary} = ")
+            emitted[position] = f"{names[reg]} = {source}"
+            available.add(reg)
+            modified.add(reg)
+        out.extend(emitted)
+        return True
+
+    for pc in range(1, restore_start + 1):
+        if pc not in states:
+            continue
+        available = states[pc].copy()
+        if pc in labels:
+            statements.append(f"block_{pc}: ;")
+        if pc == restore_start:
+            if 2 not in available:
+                return None
+            statements.extend(f"(void)memory->read(memory->context, sp + {slot}u, 4u);"
+                              for _, slot in restores)
+            if floating:
+                statements.extend([
+                    "memcpy(in->floating.fpr, fpr, sizeof fpr);",
+                    "in->floating.condition = condition;",
+                ])
+            statements.append("return gpr[2];")
+        elif pc in saves:
+            reg, slot = saves[pc]
+            if reg in modified:
+                return None
+            statements.append(f"memory->write(memory->context, sp + {slot}u, 4u, {names[reg]});")
+            reach(pc + 1, available)
+        elif pc in branches:
+            target = branches[pc]
+            decoded_branch = branch_decode(words[pc], {reg: names[reg] for reg in available})
+            if not decoded_branch:
+                return None
+            expression, _, likely = decoded_branch
+            fixed = constant_branch(words[pc])
+            if fixed is False:
+                if not likely and not instruction(pc + 1, available, statements):
+                    return None
+                reach(pc + 2, available)
+                continue
+            decision = f"take_branch_{pc}"
+            if fixed is None:
+                statements.append(f"int {decision} = {expression};")
+            if not likely or fixed:
+                if not instruction(pc + 1, available, statements):
+                    return None
+            taken = available.copy()
+            taken_lines = []
+            if likely and fixed is None and not instruction(pc + 1, taken, taken_lines):
+                return None
+            taken_lines.append(f"goto block_{target};")
+            reach(target, taken)
+            labels.add(target)
+            if fixed:
+                statements.extend(taken_lines)
+            else:
+                statements.extend([f"if ({decision}) {{", *("    " + line for line in taken_lines), "}"])
+                reach(pc + 2, available)
+        elif pc in calls:
+            word = words[pc]
+            if is_indirect_call(word):
+                register = word >> 21 & 31
+                if register not in available:
+                    return None
+                target = f"target_{pc}"
+                statements.append(f"uint32_t {target} = {names[register]};")
+            else:
+                target = f"0x{relocated_target(word):08x}u"
+            link = f"0x{address + 4 * (pc + 2):08x}u"
+            statements.append(f"gpr[31] = {link};")
+            available.add(31)
+            if not instruction(pc + 1, available, statements) or not {4, 5, 6, 7} <= available:
+                return None
+            statements.extend([
+                f"const uint32_t arguments_{pc}[4] = {{ gpr[4], gpr[5], gpr[6], gpr[7] }};",
+                f"mhx_call_registers returned_{pc};",
+            ])
+            callback = f"environment->call(memory->context, {target}, {link}, sp, arguments_{pc}, "
+            if floating:
+                statements.extend([
+                    f"mhx_floating_registers floating_in_{pc};",
+                    f"memcpy(floating_in_{pc}.fpr, fpr, sizeof fpr);",
+                    f"floating_in_{pc}.condition = condition;",
+                    f"mhx_floating_return floating_out_{pc};",
+                    callback + f"&floating_in_{pc}, &returned_{pc}, &floating_out_{pc});",
+                    f"memcpy(fpr, floating_out_{pc}.fpr, sizeof floating_out_{pc}.fpr);",
+                    f"condition = floating_out_{pc}.condition;",
+                ])
+            else:
+                statements.append(callback + f"&returned_{pc});")
+            statements.extend(f"gpr[{reg}] = returned_{pc}.{name};" for reg, name in volatile.items())
+            available.remove(31)
+            available.update(volatile)
+            reach(pc + 2, available)
+        else:
+            if not instruction(pc, available, statements):
+                return None
+            reach(pc + 1, available)
+    if restore_start not in states:
+        return None
+    return tuple(statements)
