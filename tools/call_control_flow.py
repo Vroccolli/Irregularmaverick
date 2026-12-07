@@ -8,6 +8,26 @@ from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branc
 LOOP_VISITS = 32
 
 
+def frame_epilogues(words, frame, restores):
+    epilogues = {}
+    interiors = set()
+    for pc, word in enumerate(words):
+        if word != 0x03E00008:
+            continue
+        start = pc - len(restores)
+        if start < 1 or pc + 1 >= len(words) or words[pc + 1] != (0x27BD0000 | frame):
+            return None
+        loads = words[start:pc]
+        if any(word >> 21 != 0x8FBD0000 >> 21 for word in loads):
+            return None
+        restored = [(word >> 16 & 31, word & 65535) for word in loads]
+        if dict(restored) != dict(restores) or start in interiors:
+            return None
+        epilogues[start] = restored
+        interiors.update(range(start + 1, pc + 2))
+    return epilogues, interiors
+
+
 def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
                       constant_branch, relocated_target, volatile):
     words, frame, saves, restores, restore_start, calls = decoded
@@ -19,14 +39,24 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     last_save = max(saves, default=0)
     if not branches or last_save >= min(branches):
         return None
-    controls = set(saves) | set(calls) | branches.keys() | {restore_start}
+    exits = frame_epilogues(words, frame, restores)
+    if exits is None:
+        return None
+    epilogues, interiors = exits
+    controls = set(saves) | set(calls) | branches.keys()
     delays = {pc + 1 for pc in (*calls, *branches)}
-    if controls & delays or any(not last_save < target <= restore_start or target in delays
-                                for target in branches.values()):
+    protected = delays | interiors
+    if (controls & (protected | epilogues.keys())
+            or delays & epilogues.keys()
+            or last_save >= min(epilogues)
+            or any(not last_save < target <= restore_start or target in protected
+                   for target in branches.values())
+            or any(pc + 2 in interiors for pc in (*calls, *branches))):
         return None
     saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg != 31}
     slots = {slot for _, slot in restores}
-    if any(pc not in saves and not valid_stack_access(word, frame, slots)
+    if any(pc not in saves and pc not in epilogues and pc not in interiors
+           and not valid_stack_access(word, frame, slots)
            for pc, word in enumerate(words[1:restore_start], 1)):
         return None
 
@@ -84,7 +114,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         return (constant_branch(words[pc]), info[2]) if info else (None, False)
 
     def successors(pc, available):
-        if pc == restore_start:
+        if pc in epilogues:
             return ()
         if pc in calls:
             return ((pc + 2, (available | writes(pc + 1) | volatile.keys()) - {31}),)
@@ -135,11 +165,11 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             statements.append(f"block_{pc}: ;")
         if pc in loop_heads:
             statements.append(f"if (++visits_{pc} > {LOOP_VISITS}u) abort();")
-        if pc == restore_start:
+        if pc in epilogues:
             if 2 not in available:
                 return None
             statements.extend(f"(void)memory->read(memory->context, sp + {slot}u, 4u);"
-                              for _, slot in restores)
+                              for _, slot in epilogues[pc])
             if floating:
                 statements.extend([
                     "memcpy(in->floating.fpr, fpr, sizeof fpr);",
@@ -213,6 +243,6 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         else:
             if not instruction(pc, available, statements):
                 return None
-    if restore_start not in states:
+    if not epilogues.keys() & states.keys():
         return None
     return tuple(statements)

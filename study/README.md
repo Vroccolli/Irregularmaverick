@@ -50,6 +50,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   multiple paths share the same continuation. The translator checks that
   every modeled register read has a value on all incoming paths and emits
   each delay slot at the branch or call that controls it.
+- **Multiple returns.** A routine can return through more than one
+  epilogue. Each epilogue must restore the same saved registers from the
+  same stack slots. The comparison checks the memory reads in the order
+  used by the epilogue reached on that fixture.
 - **Loops inside framed callers.** The checker interprets backward branches
   from the original PSP words. It compares all repeated calls and memory
   events in execution order and requires the recorded branch outcomes.

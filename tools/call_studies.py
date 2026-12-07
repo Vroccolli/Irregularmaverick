@@ -503,9 +503,11 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
             statements = reconstruct_call(current_classic, address) if current_classic and not floating else None
             expanded = statements is None
             if expanded and current_context:
-                if not floating and not indirect:
-                    statements = translate_context(current_context, address)
-                statements = statements or translate_conditional_context(current_context, address, floating)
+                multiple_exits = current_context[0].count(0x03E00008) > 1
+                if not multiple_exits:
+                    if not floating and not indirect:
+                        statements = translate_context(current_context, address)
+                    statements = statements or translate_conditional_context(current_context, address, floating)
                 if not statements or len(statements) > 250:
                     compact = control_flow_body(
                         current_context, address, floating, valid_stack_access=valid_stack_access,
