@@ -9,10 +9,11 @@ import subprocess
 from pathlib import Path
 
 from compare_builds import BASE, psp_text
+from mapped_text import MappedText
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
 
 
-def original_at(elf, address, size, calls=None):
+def original_at(elf, address, size, calls=None, data_relocations=()):
     _, text_start, text, relocations, _ = elf
     virtual = int(address, 16) - BASE
     offset = virtual - text_start
@@ -25,8 +26,12 @@ def original_at(elf, address, size, calls=None):
         if moves:
             raise ValueError(f"{address} has a relocation")
     else:
-        if not calls or moves != [(call["word"] * 4, 4) for call in calls]:
-            raise ValueError(f"{address} does not have the recorded JAL relocations")
+        expected = [(call["word"] * 4, 4) for call in calls]
+        for pair in data_relocations:
+            target = pair["target_segment"] << 16
+            expected.extend(((pair["hi_word"] * 4, target | 5), (pair["lo_word"] * 4, target | 6)))
+        if not calls or sorted(moves) != sorted(expected):
+            raise ValueError(f"{address} does not have the recorded relocations")
         for call in calls:
             word = call["word"]
             if call["type"] != 4 or not 0 <= word < size // 4 - 1:
@@ -38,13 +43,14 @@ def original_at(elf, address, size, calls=None):
     return original
 
 
-def check_integrated_batches(args, hunter, powered, batches):
+def check_integrated_batches(args, hunter, powered, batches, mapped):
     with (ROOT / "index/main-functions.csv").open(newline="", encoding="utf-8") as file:
         index = {row["address"]: row for row in csv.DictReader(file)}
     functions = {}
     source_paths = set()
     originals = {}
     direct_calls = {}
+    data_pairs = 0
     for batch in batches:
         if (batch["hunter_x_elf_sha256"], batch["powered_up_elf_sha256"]) != PINNED_ELFS:
             raise ValueError(f"Incorrect input pins in batch {batch['batch']}")
@@ -62,7 +68,8 @@ def check_integrated_batches(args, hunter, powered, batches):
             if entry["psp_import_stub"] != "false" or int(entry["body_bytes"]) != size:
                 raise ValueError(f"{address} does not match the main-game index")
             calls = [row["direct_call"]] if "direct_call" in row else row.get("direct_calls")
-            original = original_at(hunter, address, size, calls)
+            data_relocations = row.get("data_relocations", ())
+            original = original_at(hunter, address, size, calls, data_relocations)
             if digest(original) != row["psp_body_sha256"] or (calls is None and not address_independent(original)):
                 raise ValueError(f"Original body or control flow mismatch at {address}")
             if row["kind"] == "powered-up":
@@ -76,7 +83,19 @@ def check_integrated_batches(args, hunter, powered, batches):
             if calls is not None:
                 if row["kind"] != "new":
                     raise ValueError(f"Direct-call evidence is only supported for new C at {address}")
-                direct_calls[row["symbol"]] = (int(address, 16), original, calls, row.get("call_register_context", False))
+                projected_body = original
+                if data_relocations:
+                    if mapped is None or mapped.sha256 != batch.get("mapped_text_sha256"):
+                        raise ValueError("This batch requires the pinned --mapped-text export")
+                    projection = mapped.project(int(address, 16), original)
+                    if projection is None:
+                        raise ValueError(f"Mapped operand verification failed at {address}")
+                    projected_body, observed = projection
+                    if observed != data_relocations or digest(projected_body) != row["projected_body_sha256"]:
+                        raise ValueError(f"Mapped operand evidence differs at {address}")
+                    data_pairs += len(observed)
+                direct_calls[row["symbol"]] = (int(address, 16), projected_body, calls,
+                                               row.get("call_register_context", False))
             source_paths.add(row["source"])
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -90,7 +109,7 @@ def check_integrated_batches(args, hunter, powered, batches):
     library = ctypes.CDLL(str(library_path))
     for row in functions.values():
         getattr(library, row["symbol"])
-    return library, originals, direct_calls, len(functions)
+    return library, originals, direct_calls, data_pairs, len(functions)
 
 
 WRITE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
@@ -493,6 +512,7 @@ def main():
     parser.add_argument("--through", required=True, type=int)
     parser.add_argument("--hunter-x", required=True, type=Path)
     parser.add_argument("--powered-up", required=True, type=Path)
+    parser.add_argument("--mapped-text", type=Path, help="Ghidra's loaded BOOT.BIN .text export.")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--cc", default="gcc")
     parser.add_argument("--record", action="store_true", help="Record a successful integration check.")
@@ -509,7 +529,10 @@ def main():
         if batch["batch"] != number:
             raise ValueError(f"Batch identifier mismatch in {path}")
         batches.append(batch)
-    library, originals, direct_calls, count = check_integrated_batches(args, hunter, powered, batches)
+    mapped = MappedText(args.hunter_x, args.mapped_text, hunter) if args.mapped_text else None
+    library, originals, direct_calls, data_pairs, count = check_integrated_batches(
+        args, hunter, powered, batches, mapped,
+    )
     cases = check_literal_packets(library, originals)
     leaf_cases, branch_results = check_new_leaves(
         library, {symbol: body for symbol, body in originals.items() if symbol not in direct_calls},
@@ -529,6 +552,7 @@ def main():
             "branched_functions_compared": len(branch_results),
             "direct_call_functions_compared": len(direct_calls),
             "direct_call_behavior_cases": call_cases,
+            "data_relocation_pairs_verified": data_pairs,
             "compiler": version,
             "batch_sha256": {
                 f"batch-{number:03}.json": digest(
@@ -542,7 +566,7 @@ def main():
     complete_branches = sum(not gaps for gaps in branch_results.values())
     print(f"PASS: {count} pinned C studies linked; {cases} packet and {leaf_cases} leaf behavior cases; "
           f"both directions checked for every branch in {complete_branches}/{len(branch_results)} functions; "
-          f"{call_cases} fixed-frame direct-call comparisons")
+          f"{call_cases} fixed-frame direct-call comparisons; {data_pairs} data relocation pairs")
 
 
 if __name__ == "__main__":

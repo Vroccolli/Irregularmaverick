@@ -15,6 +15,7 @@ from compare_builds import BASE, psp_text
 from leaf_studies import (
     HEADER, candidate_source, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
+from mapped_text import MappedText
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +133,7 @@ def main():
     parser.add_argument("--powered-up", type=Path, required=True)
     parser.add_argument("--powered-repo", type=Path, required=True)
     parser.add_argument("--ranges-dir", type=Path, required=True)
+    parser.add_argument("--mapped-text", type=Path, help="Ghidra's loaded BOOT.BIN .text export.")
     parser.add_argument("--git", default="git")
     parser.add_argument("--apply", action="store_true", help="Write the next complete batch.")
     args = parser.parse_args()
@@ -142,6 +144,7 @@ def main():
         raise SystemExit("Executable hashes do not match the two retail study inputs.")
     hunter = indexed_bodies(hunter_elf, args.ranges_dir / "hunter-x-ranges.csv")
     powered = indexed_bodies(powered_elf, args.ranges_dir / "powered-up-ranges.csv")
+    mapped = MappedText(args.hunter_x, args.mapped_text, hunter_elf) if args.mapped_text else None
     commit, committed = committed_source_files(args.git, args.powered_repo)
     manifests = sorted((ROOT / "study").glob("batch-*.json"))
     completed = {row["hunter_x_address"] for path in manifests
@@ -154,8 +157,8 @@ def main():
     )
     wrappers = sorted(
         call_candidates(hunter_elf, hunter, completed | {row[0] for row in remaining}
-                        | {row[0] for row in additional}),
-        key=lambda row: (row[4], len(row[3]), -len(row[1]), row[0]),
+                        | {row[0] for row in additional}, mapped),
+        key=lambda row: (bool(row[6]), row[4], len(row[3]), -len(row[1]), row[0]),
     )
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
@@ -214,7 +217,7 @@ def main():
     if new_count > len(additional):
         new_sources = []
         source = f"src/mhx/call-batch-{number:03}.c"
-        for address, body, statements, metadata, context in wrappers[:new_count - len(additional)]:
+        for address, body, statements, metadata, context, projected, data_relocations in wrappers[:new_count - len(additional)]:
             symbol = f"mhx_{address}"
             new_sources.append((symbol, statements, context))
             functions.append({
@@ -226,6 +229,8 @@ def main():
                 "psp_body_sha256": digest(body),
                 **({"direct_call": metadata[0]} if len(metadata) == 1 else {"direct_calls": metadata}),
                 **({"call_register_context": True} if context else {}),
+                **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
+                   if data_relocations else {}),
             })
         generated.update({"src/mhx/leaf.h": HEADER.encode(), "src/mhx/call_leaf.h": CALL_HEADER.encode(),
                           source: call_source(new_sources)})
@@ -248,6 +253,8 @@ def main():
         "files_sha256": file_pins,
         "functions": functions,
     }
+    if any(row.get("data_relocations") for row in functions):
+        manifest["mapped_text_sha256"] = mapped.sha256
     out = ROOT / "study" / f"batch-{manifest['batch']:03}.json"
     out.parent.mkdir(exist_ok=True)
     with out.open("x", encoding="utf-8", newline="\n") as file:

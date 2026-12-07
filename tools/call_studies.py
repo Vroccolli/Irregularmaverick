@@ -252,7 +252,7 @@ def call_source(rows):
     return ("\n".join(lines) + "\n").encode()
 
 
-def call_candidates(elf, bodies, excluded):
+def call_candidates(elf, bodies, excluded, mapped=None):
     _, text_start, text, relocations, _ = elf
     moves = dict(relocations)
     for body, rows in bodies.items():
@@ -270,13 +270,23 @@ def call_candidates(elf, bodies, excluded):
                 continue
             covered = [(i, moves[address - BASE + 4 * i]) for i in range(len(words))
                        if address - BASE + 4 * i in moves]
-            if covered != [(call, 4) for call in calls]:
+            expected_calls = [(call, 4) for call in calls]
+            if [entry for entry in covered if entry[1] & 255 == 4] != expected_calls:
                 continue
-            statements = reconstruct_call(classic, address) if classic else None
+            projected_body, data_relocations = body, []
+            current_classic, current_context = classic, context
+            if covered != expected_calls:
+                projection = mapped.project(address, body) if mapped else None
+                if projection is None:
+                    continue
+                projected_body, data_relocations = projection
+                current_classic = decode_frame(projected_body)
+                current_context = decode_context(projected_body)
+            statements = reconstruct_call(current_classic, address) if current_classic else None
             expanded = statements is None
-            if expanded and context:
-                statements = translate_context(context, address)
+            if expanded and current_context:
+                statements = translate_context(current_context, address)
             if statements:
                 metadata = [{"word": call, "type": 4, "target": f"{target:08x}"}
                             for call, target in zip(calls, targets)]
-                yield f"{address:08x}", body, statements, metadata, expanded
+                yield f"{address:08x}", body, statements, metadata, expanded, projected_body, data_relocations

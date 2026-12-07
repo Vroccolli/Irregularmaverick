@@ -1,0 +1,100 @@
+"""Verify simple PSP address relocations against Ghidra's loaded text."""
+
+import hashlib
+import struct
+from pathlib import Path
+
+from compare_builds import BASE, psp_text
+
+
+MAPPED_SHA256 = "a68f79b89a8976bf7bd7894a0f47579c7186fc3da18ff24352655f63c1a10afe"
+SIGNED_LOW_OPS = {9, 32, 33, 35, 36, 37, 40, 41, 43}
+
+
+def load_segments(path):
+    data = path.read_bytes()
+    offset, = struct.unpack_from("<I", data, 28)
+    entry_size, count = struct.unpack_from("<HH", data, 42)
+    if entry_size != 32:
+        raise ValueError("Unexpected PSP program header size")
+    segments = {}
+    for index in range(count):
+        kind, _, address, _, _, size, _, _ = struct.unpack_from("<8I", data, offset + index * entry_size)
+        if kind == 1:
+            segments[index] = (BASE + address, size)
+    return segments
+
+
+class MappedText:
+    def __init__(self, path: Path, mapped: Path, original=None):
+        self.elf = original if original is not None else psp_text(path)
+        _, self.start, self.text, moves, _ = self.elf
+        self.loaded = mapped.read_bytes()
+        self.sha256 = hashlib.sha256(self.loaded).hexdigest()
+        if len(self.loaded) != len(self.text) or self.sha256 != MAPPED_SHA256:
+            raise ValueError("Ghidra's mapped BOOT.BIN text differs from the pinned export")
+        self.segments = load_segments(path)
+        self.relocations = dict(moves)
+        if len(self.relocations) != len(moves):
+            raise ValueError("Duplicate relocation addresses are outside this verifier's scope")
+
+    def project(self, address, body):
+        """Return typed HI16/LO16 evidence and code with verified data operands."""
+        relative = address - BASE
+        start = relative - self.start
+        loaded = self.loaded[start:start + len(body)]
+        if start < 0 or len(body) != len(loaded) or body != self.text[start:start + len(body)]:
+            raise ValueError(f"{address:08x} does not match the two text images")
+        projection = bytearray(body)
+        records = []
+        pending = None
+        for offset in range(0, len(body), 4):
+            raw, = struct.unpack_from("<I", body, offset)
+            actual, = struct.unpack_from("<I", loaded, offset)
+            info = self.relocations.get(relative + offset)
+            if info is None:
+                if actual != raw:
+                    return None
+                continue
+            kind = info & 255
+            if kind == 4:
+                target = BASE + ((raw & 0x03FFFFFF) << 2)
+                expected = (raw & 0xFC000000) | ((target >> 2) & 0x03FFFFFF)
+                if info != 4 or raw >> 26 != 3 or actual != expected:
+                    return None
+                # The word interpreter already resolves Type-A JAL from the original field.
+                continue
+            if kind == 5:
+                if pending or raw >> 21 != 0x3C000000 >> 21 or info >> 8 & 255:
+                    return None
+                pending = (offset, info, raw)
+                continue
+            if kind != 6 or not pending:
+                return None
+            hi_offset, hi_info, hi_word = pending
+            if (info >> 8 != hi_info >> 8 or raw >> 26 not in SIGNED_LOW_OPS
+                    or (raw >> 21 & 31) != (hi_word >> 16 & 31)):
+                return None
+            segment = info >> 16 & 255
+            if segment not in self.segments or info >> 24:
+                return None
+            base, size = self.segments[segment]
+            low = int.from_bytes((raw & 65535).to_bytes(2, "little"), "little", signed=True)
+            resolved = base + ((hi_word & 65535) << 16) + low
+            if not base <= resolved <= base + size:
+                return None
+            expected_hi = (hi_word & 0xFFFF0000) | ((resolved + 0x8000) >> 16)
+            expected_lo = (raw & 0xFFFF0000) | (resolved & 65535)
+            loaded_hi, = struct.unpack_from("<I", loaded, hi_offset)
+            if loaded_hi != expected_hi or actual != expected_lo:
+                return None
+            struct.pack_into("<I", projection, hi_offset, expected_hi)
+            struct.pack_into("<I", projection, offset, expected_lo)
+            records.append({
+                "hi_word": hi_offset // 4, "lo_word": offset // 4,
+                "target_segment": segment, "address": f"{resolved:08x}",
+            })
+            pending = None
+        if pending or not records:
+            return None
+        return bytes(projection), records

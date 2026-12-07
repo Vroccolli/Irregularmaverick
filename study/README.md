@@ -33,6 +33,12 @@ game. Download the HTML and open it locally to inspect and filter the map.
   registers. In routines with chained calls, the mock supplies volatile
   integer register values, so later argument setup can depend on them.
   Mock calls also perform an observable memory write.
+- **Relocated addresses.** Some direct-call routines construct data addresses
+  from paired HI16 and LO16 instructions. The checker resolves each pair using
+  the target ELF segment and signed low operand, then compares the result with
+  Ghidra's loaded text. The manifest pins the original bytes, the resolved
+  operands, and the projected instruction stream. Tests use those resolved
+  addresses with mocked memory.
 - **Integration.** After a full batch is present, the checker compares original
   bodies and source pins, links the current and prior batches with strict
   compiler warnings and unresolved symbols treated as errors, and resolves
@@ -59,17 +65,27 @@ $hunter = './local/disc/PSP_GAME/SYSDIR/BOOT.BIN'
 $poweredRepo = 'C:/path/to/PoweredRock'
 $powered = "$poweredRepo/local/binaries/ULUS10091/main.elf"
 $ranges = './local/comparison-ranges'
+$mapped = './local/mapped-text.bin'
+$root = (Get-Location).Path
+$ghidra = 'C:/path/to/ghidra_12.1.4_PUBLIC'
+$headless = "$ghidra/support/analyzeHeadless.bat"
+$env:XDG_CONFIG_HOME = "$root/local/config"
+$env:XDG_CACHE_HOME = "$root/local/cache"
 $git = 'C:/Program Files/Git/cmd/git.exe'
 $gcc = 'C:/Strawberry/c/bin/gcc.exe'
 
+# Export the selected-base .text from the analyzed main-game project.
+& $headless "$root/local/projects" MaverickHunterX -process BOOT.BIN -readOnly `
+    -noanalysis -scriptPath "$root/tools" -postScript ExportMappedText.java "$root/local/mapped-text.bin"
+
 # Report available exact reuse and supported leaf candidates.
 python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
-    --powered-repo $poweredRepo --ranges-dir $ranges --git $git
+    --powered-repo $poweredRepo --ranges-dir $ranges --mapped-text $mapped --git $git
 
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 13 --output-dir ./local/build --cc $gcc --record
+    --through 18 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
