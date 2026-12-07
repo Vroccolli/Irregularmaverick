@@ -22,17 +22,17 @@ def original_at(elf, address, size, calls=None, data_relocations=()):
         raise ValueError(f"{address} is outside aligned executable text")
     original = text[offset:offset + size]
     moves = [(at - virtual, kind) for at, kind in relocations if virtual <= at < virtual + size and kind & 255]
-    if calls is None:
+    if calls is None and not data_relocations:
         if moves:
             raise ValueError(f"{address} has a relocation")
     else:
-        expected = [(call["word"] * 4, 4) for call in calls]
+        expected = [(call["word"] * 4, 4) for call in calls or ()]
         for pair in data_relocations:
             target = pair["target_segment"] << 16
             expected.extend(((pair["hi_word"] * 4, target | 5), (pair["lo_word"] * 4, target | 6)))
-        if not calls or sorted(moves) != sorted(expected):
+        if not expected or sorted(moves) != sorted(expected):
             raise ValueError(f"{address} does not have the recorded relocations")
-        for call in calls:
+        for call in calls or ():
             word = call["word"]
             if call["type"] != 4 or not 0 <= word < size // 4 - 1:
                 raise ValueError(f"{address} has invalid call evidence")
@@ -79,21 +79,21 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
             if row["source"] not in batch["files_sha256"]:
                 raise ValueError(f"Missing source pin at {address}")
             functions[address] = row
-            originals[row["symbol"]] = original
+            projected_body = original
+            if data_relocations:
+                if row["kind"] != "new" or mapped is None or mapped.sha256 != batch.get("mapped_text_sha256"):
+                    raise ValueError("This batch requires the pinned --mapped-text export for new C")
+                projection = mapped.project(int(address, 16), original)
+                if projection is None:
+                    raise ValueError(f"Mapped operand verification failed at {address}")
+                projected_body, observed = projection
+                if observed != data_relocations or digest(projected_body) != row["projected_body_sha256"]:
+                    raise ValueError(f"Mapped operand evidence differs at {address}")
+                data_pairs += len(observed)
+            originals[row["symbol"]] = projected_body
             if calls is not None:
                 if row["kind"] != "new":
                     raise ValueError(f"Direct-call evidence is only supported for new C at {address}")
-                projected_body = original
-                if data_relocations:
-                    if mapped is None or mapped.sha256 != batch.get("mapped_text_sha256"):
-                        raise ValueError("This batch requires the pinned --mapped-text export")
-                    projection = mapped.project(int(address, 16), original)
-                    if projection is None:
-                        raise ValueError(f"Mapped operand verification failed at {address}")
-                    projected_body, observed = projection
-                    if observed != data_relocations or digest(projected_body) != row["projected_body_sha256"]:
-                        raise ValueError(f"Mapped operand evidence differs at {address}")
-                    data_pairs += len(observed)
                 direct_calls[row["symbol"]] = (int(address, 16), projected_body, calls,
                                                row.get("call_register_context", False))
             source_paths.add(row["source"])
@@ -369,6 +369,25 @@ def branch_fixture_values(original):
     return branches, cases
 
 
+def required_branch_directions(original, branches):
+    instructions = [word for word, in struct.iter_unpack("<I", original)]
+    directions = set()
+    for pc in branches:
+        word = instructions[pc]
+        opcode, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
+        if opcode in (4, 5, 20, 21) and rs == rt:
+            outcomes = (opcode in (4, 20),)
+        elif rs == 0 and opcode in (6, 7, 22, 23):
+            outcomes = (opcode in (6, 22),)
+        elif rs == 0 and opcode == 1 and rt in (0, 1, 2, 3):
+            outcomes = (bool(rt & 1),)
+        else:
+            outcomes = (False, True)
+        directions.update((pc, outcome) for outcome in outcomes)
+    return directions
+
+
+TARGETED_LEAF_BASE = 0x1800
 BRANCH_MEMORY_CASES = {
     # Distinct consecutive bytes must disagree or agree independently.
     "mhx_08929fe8": (((0, 4, 0x334B5043),), ((0, 4, 0x333F5043),)),
@@ -379,6 +398,12 @@ BRANCH_MEMORY_CASES = {
     "mhx_08963ea4": (((104, 2, 4), (124, 4, 0xFFFFFF10)),),
     "mhx_08963e5c": (((104, 2, 4), (124, 4, 0xFFFFFF10)),),
     "mhx_08963d88": (((106, 2, 2), (144, 4, 0)),),
+    # A two-byte local tag gates the read of a separate mapped global flag.
+    "mhx_088bff4c": (
+        ((37, 1, 12), (38, 1, 2), (0x08A27852 - TARGETED_LEAF_BASE, 1, 0)),
+        ((37, 1, 12), (38, 1, 2), (0x08A27852 - TARGETED_LEAF_BASE, 1, 1)),
+    ),
+    "mhx_088c7a8c": (((126, 1, 0), (114, 2, 0xFFFF)),),
 }
 
 
@@ -406,9 +431,9 @@ def check_new_leaves(library, originals):
         function.restype = ctypes.c_uint32
         branches, branch_cases = branch_fixture_values(original)
         decisions = set()
-        all_directions = {(pc, condition) for pc in branches for condition in (False, True)}
+        all_directions = required_branch_directions(original, branches)
         baseline_cases = [(*case, False, ()) for case in fixtures]
-        targeted_cases = [((0x89ABCDEF, 0x1800, 1, 0x20, 0x30), 0, False, fields)
+        targeted_cases = [((0x89ABCDEF, TARGETED_LEAF_BASE, 1, 0x20, 0x30), 0, False, fields)
                           for fields in BRANCH_MEMORY_CASES.get(symbol, ())]
         cases_to_check = baseline_cases + targeted_cases + [(*case, ()) for case in branch_cases]
         for inputs, word, uniform, fields in cases_to_check:
@@ -565,7 +590,7 @@ def main():
         receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8", newline="\n")
     complete_branches = sum(not gaps for gaps in branch_results.values())
     print(f"PASS: {count} pinned C studies linked; {cases} packet and {leaf_cases} leaf behavior cases; "
-          f"both directions checked for every branch in {complete_branches}/{len(branch_results)} functions; "
+          f"required directions checked for every branch in {complete_branches}/{len(branch_results)} functions; "
           f"{call_cases} fixed-frame direct-call comparisons; {data_pairs} data relocation pairs")
 
 

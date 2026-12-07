@@ -112,19 +112,28 @@ def exact_candidates(hunter, powered, committed):
             yield hunter_address, powered_address, sources[0], body
 
 
-def novel_candidates(hunter, excluded):
+def novel_candidates(hunter, excluded, mapped=None):
     for body, rows in hunter.items():
         if not 8 <= len(body) <= 128:
             continue
-        simple = reconstruct_simple(body)
-        straight = simple or reconstruct_straight_line(body)
-        statements = straight or reconstruct_branched(body)
-        if statements:
-            for entry, clean in rows:
-                address = f"{entry:08x}"
-                if clean and address not in excluded:
-                    priority = 0 if simple else (1 if len(body) <= 24 else 2) if straight else 3
-                    yield address, body, statements, priority
+        if not address_independent(body):
+            continue
+        for entry, clean in rows:
+            address = f"{entry:08x}"
+            if address in excluded:
+                continue
+            projected, relocations = body, ()
+            if not clean:
+                projection = mapped.project(entry, body) if mapped else None
+                if projection is None:
+                    continue
+                projected, relocations = projection
+            simple = reconstruct_simple(projected)
+            straight = simple or reconstruct_straight_line(projected)
+            statements = straight or reconstruct_branched(projected)
+            if statements:
+                priority = 0 if simple else (1 if len(body) <= 24 else 2) if straight else 3
+                yield address, body, statements, priority, projected, relocations
 
 
 def main():
@@ -152,8 +161,8 @@ def main():
     candidates = sorted(exact_candidates(hunter, powered, committed), key=lambda row: (-len(row[3]), row[0]))
     remaining = [row for row in candidates if row[0] not in completed]
     additional = sorted(
-        novel_candidates(hunter, completed | {row[0] for row in remaining}),
-        key=lambda row: (row[3], -len(row[1]), row[0]),
+        novel_candidates(hunter, completed | {row[0] for row in remaining}, mapped),
+        key=lambda row: (bool(row[5]), row[3], -len(row[1]), row[0]),
     )
     wrappers = sorted(
         call_candidates(hunter_elf, hunter, completed | {row[0] for row in remaining}
@@ -202,7 +211,7 @@ def main():
     if new_count and additional:
         new_sources = []
         source = f"src/mhx/batch-{number:03}.c"
-        for address, body, statements, _ in additional[:new_count]:
+        for address, body, statements, _, projected, data_relocations in additional[:new_count]:
             symbol = f"mhx_{address}"
             new_sources.append((symbol, statements))
             functions.append({
@@ -212,6 +221,8 @@ def main():
                 "source": source,
                 "body_bytes": len(body),
                 "psp_body_sha256": digest(body),
+                **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
+                   if data_relocations else {}),
             })
         generated.update({"src/mhx/leaf.h": HEADER.encode(), source: candidate_source(new_sources)})
     if new_count > len(additional):

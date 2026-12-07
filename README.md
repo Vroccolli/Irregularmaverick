@@ -15,8 +15,8 @@ function bodies between the two retail games after masking relocation operands.
 | Status | Functions | Original body bytes | Share of study functions |
 | --- | ---: | ---: | ---: |
 | C reused from Powered Up | 115 | 10,820 | 1.79% |
-| C reconstructed for Maverick Hunter X | 1,035 | 53,640 | 16.10% |
-| Awaiting C | 5,277 | 1,607,208 | 82.11% |
+| C reconstructed for Maverick Hunter X | 1,085 | 55,884 | 16.88% |
+| Awaiting C | 5,227 | 1,604,964 | 81.33% |
 | PSP import stub | 176 | 1,408 | Excluded |
 | **Total eligible** | **6,427** | **1,671,668** | **100.00%** |
 
@@ -45,6 +45,7 @@ function bodies between the two retail games after masking relocation operands.
 | [021](study/batch-021.json) | 0 | 50 | [Passed](study/check-021.json) |
 | [022](study/batch-022.json) | 0 | 50 | [Passed](study/check-022.json) |
 | [023](study/batch-023.json) | 0 | 50 | [Passed](study/check-023.json) |
+| [024](study/batch-024.json) | 0 | 50 | [Passed](study/check-024.json) |
 
 Each batch contains 50 functions. The integration checks link the study C
 with strict warnings and run the bounded behavior comparisons documented in

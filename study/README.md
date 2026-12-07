@@ -23,8 +23,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   return value and the ordered memory trace. Selected forward integer branches
   have explicit C conditions. Normal delay slots run on both paths, and
   branch-likely slots run only when the branch is taken. Branch fixtures
-  vary inputs and memory independently. The batch gate requires every
-  condition to take both directions in at least one original-vs-C comparison.
+  vary inputs and memory independently. The batch gate requires both outcomes
+  for conditional branches and the fixed outcome for branches whose encoding
+  makes the decision constant.
 - **Direct-call routines.** The checker verifies each JAL relocation and
   original target. The fixtures compare ordered memory
   accesses, the call target and link, the adjusted stack pointer, four
@@ -36,7 +37,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
 - **Relocated addresses.** Some direct-call routines construct data addresses
   from paired HI16 and LO16 instructions. The checker resolves each pair using
   the target ELF segment and signed low operand, then compares the result with
-  Ghidra's loaded text. The manifest pins the original bytes, the resolved
+  Ghidra's loaded text. The same check applies to leaf routines without calls.
+  The manifest pins the original bytes, the resolved
   operands, and the projected instruction stream. Tests use those resolved
   addresses with mocked memory.
 - **Integration.** After a full batch is present, the checker compares original
@@ -85,7 +87,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 18 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 24 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
