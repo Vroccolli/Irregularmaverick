@@ -33,9 +33,12 @@ game. Download the HTML and open it locally to inspect and filter the map.
   checks the restored stack pointer, return address, and saved integer
   registers. In routines with chained calls, the mock supplies volatile
   integer register values, so later argument setup can depend on them.
-  Mock calls also perform an observable memory write.
+  Mock calls also perform an observable memory write. When a target is a
+  PSP import stub, the manifest identifies it and the checks cover the
+  game's call boundary. The import itself remains outside the C inventory.
 - **Relocated addresses.** Some direct-call routines construct data addresses
-  from paired HI16 and LO16 instructions. The checker resolves each pair using
+  from HI16 and LO16 instructions, including one high operand shared by
+  multiple low operands. The checker resolves each pair using
   the target ELF segment and signed low operand, then compares the result with
   Ghidra's loaded text. The same check applies to leaf routines without calls.
   The manifest pins the original bytes, the resolved
@@ -87,7 +90,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 24 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 25 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

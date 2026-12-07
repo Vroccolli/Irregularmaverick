@@ -164,9 +164,11 @@ def main():
         novel_candidates(hunter, completed | {row[0] for row in remaining}, mapped),
         key=lambda row: (bool(row[5]), row[3], -len(row[1]), row[0]),
     )
+    with (ROOT / "index/main-functions.csv").open(newline="", encoding="utf-8") as file:
+        imports = {int(row["address"], 16) for row in csv.DictReader(file) if row["psp_import_stub"] == "true"}
     wrappers = sorted(
         call_candidates(hunter_elf, hunter, completed | {row[0] for row in remaining}
-                        | {row[0] for row in additional}, mapped),
+                        | {row[0] for row in additional}, mapped, imports),
         key=lambda row: (bool(row[6]), row[4], len(row[3]), -len(row[1]), row[0]),
     )
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")

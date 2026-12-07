@@ -47,7 +47,8 @@ class MappedText:
             raise ValueError(f"{address:08x} does not match the two text images")
         projection = bytearray(body)
         records = []
-        pending = None
+        high_words = {}
+        unmatched = set()
         for offset in range(0, len(body), 4):
             raw, = struct.unpack_from("<I", body, offset)
             actual, = struct.unpack_from("<I", loaded, offset)
@@ -65,16 +66,18 @@ class MappedText:
                 # The word interpreter already resolves Type-A JAL from the original field.
                 continue
             if kind == 5:
-                if pending or raw >> 21 != 0x3C000000 >> 21 or info >> 8 & 255:
+                if raw >> 21 != 0x3C000000 >> 21 or info >> 8 & 255:
                     return None
-                pending = (offset, info, raw)
+                key = (info >> 8, raw >> 16 & 31)
+                high_words[key] = (offset, raw)
+                unmatched.add(offset)
                 continue
-            if kind != 6 or not pending:
+            if kind != 6 or raw >> 26 not in SIGNED_LOW_OPS:
                 return None
-            hi_offset, hi_info, hi_word = pending
-            if (info >> 8 != hi_info >> 8 or raw >> 26 not in SIGNED_LOW_OPS
-                    or (raw >> 21 & 31) != (hi_word >> 16 & 31)):
+            high = high_words.get((info >> 8, raw >> 21 & 31))
+            if high is None:
                 return None
+            hi_offset, hi_word = high
             segment = info >> 16 & 255
             if segment not in self.segments or info >> 24:
                 return None
@@ -94,7 +97,7 @@ class MappedText:
                 "hi_word": hi_offset // 4, "lo_word": offset // 4,
                 "target_segment": segment, "address": f"{resolved:08x}",
             })
-            pending = None
-        if pending or not records:
+            unmatched.discard(hi_offset)
+        if unmatched or not records:
             return None
         return bytes(projection), records

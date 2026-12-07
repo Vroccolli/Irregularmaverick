@@ -30,7 +30,7 @@ def original_at(elf, address, size, calls=None, data_relocations=()):
         for pair in data_relocations:
             target = pair["target_segment"] << 16
             expected.extend(((pair["hi_word"] * 4, target | 5), (pair["lo_word"] * 4, target | 6)))
-        if not expected or sorted(moves) != sorted(expected):
+        if not expected or sorted(moves) != sorted(set(expected)):
             raise ValueError(f"{address} does not have the recorded relocations")
         for call in calls or ():
             word = call["word"]
@@ -94,6 +94,10 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
             if calls is not None:
                 if row["kind"] != "new":
                     raise ValueError(f"Direct-call evidence is only supported for new C at {address}")
+                for site in calls:
+                    import_stub = index.get(site["target"], {}).get("psp_import_stub") == "true"
+                    if site.get("psp_import_stub", False) != import_stub:
+                        raise ValueError(f"Call target import classification differs at {address}")
                 direct_calls[row["symbol"]] = (int(address, 16), projected_body, calls,
                                                row.get("call_register_context", False))
             source_paths.add(row["source"])
@@ -388,6 +392,12 @@ def required_branch_directions(original, branches):
 
 
 TARGETED_LEAF_BASE = 0x1800
+
+
+def absolute_field(address, width, value):
+    return address - TARGETED_LEAF_BASE, width, value
+
+
 BRANCH_MEMORY_CASES = {
     # Distinct consecutive bytes must disagree or agree independently.
     "mhx_08929fe8": (((0, 4, 0x334B5043),), ((0, 4, 0x333F5043),)),
@@ -400,10 +410,20 @@ BRANCH_MEMORY_CASES = {
     "mhx_08963d88": (((106, 2, 2), (144, 4, 0)),),
     # A two-byte local tag gates the read of a separate mapped global flag.
     "mhx_088bff4c": (
-        ((37, 1, 12), (38, 1, 2), (0x08A27852 - TARGETED_LEAF_BASE, 1, 0)),
-        ((37, 1, 12), (38, 1, 2), (0x08A27852 - TARGETED_LEAF_BASE, 1, 1)),
+        ((37, 1, 12), (38, 1, 2), absolute_field(0x08A27852, 1, 0)),
+        ((37, 1, 12), (38, 1, 2), absolute_field(0x08A27852, 1, 1)),
     ),
     "mhx_088c7a8c": (((126, 1, 0), (114, 2, 0xFFFF)),),
+    # Vary null entries independently at successive levels of the pointer chain.
+    "mhx_0891d8f0": (
+        (absolute_field(0x089D3AA0, 4, 1), absolute_field(0x089B5994, 4, 0)),
+        (absolute_field(0x089D3AA0, 4, 1), absolute_field(0x089B5994, 4, 0x20000),
+         absolute_field(0x2000C, 4, 0x30000), absolute_field(0x3000C, 4, 0)),
+    ),
+    "mhx_0891d884": (
+        (absolute_field(0x089B5990, 4, 0x20000),
+         absolute_field(0x2000C, 4, 0x30000), absolute_field(0x3000C, 4, 0)),
+    ),
 }
 
 

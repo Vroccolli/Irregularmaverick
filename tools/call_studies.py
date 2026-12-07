@@ -252,7 +252,7 @@ def call_source(rows):
     return ("\n".join(lines) + "\n").encode()
 
 
-def call_candidates(elf, bodies, excluded, mapped=None):
+def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
     _, text_start, text, relocations, _ = elf
     moves = dict(relocations)
     for body, rows in bodies.items():
@@ -263,7 +263,8 @@ def call_candidates(elf, bodies, excluded, mapped=None):
         decoded = classic or context
         words, calls = decoded[0], decoded[-1]
         targets = [relocated_target(words[call]) for call in calls]
-        if not all(BASE + text_start <= target < BASE + text_start + len(text) for target in targets):
+        if not all(BASE + text_start <= target < BASE + text_start + len(text) or target in imports
+                   for target in targets):
             continue
         for address, _ in rows:
             if f"{address:08x}" in excluded:
@@ -287,6 +288,7 @@ def call_candidates(elf, bodies, excluded, mapped=None):
             if expanded and current_context:
                 statements = translate_context(current_context, address)
             if statements:
-                metadata = [{"word": call, "type": 4, "target": f"{target:08x}"}
+                metadata = [{"word": call, "type": 4, "target": f"{target:08x}",
+                             **({"psp_import_stub": True} if target in imports else {})}
                             for call, target in zip(calls, targets)]
                 yield f"{address:08x}", body, statements, metadata, expanded, projected_body, data_relocations
