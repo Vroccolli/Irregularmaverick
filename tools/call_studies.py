@@ -122,7 +122,7 @@ def valid_stack_access(word, frame, saved_slots):
 
 def decode_context(body):
     words = tuple(word for word, in struct.iter_unpack("<I", body))
-    if not 4 <= len(words) <= 192 or words[-2] != 0x03E00008:
+    if not 4 <= len(words) <= 320 or words[-2] != 0x03E00008:
         return None
     if words[0] >> 16 != 0x27BD or words[-1] >> 16 != 0x27BD:
         return None
@@ -148,7 +148,7 @@ def decode_context(body):
         if word >> 26 == 43 and word >> 21 & 31 == 29 and slots.get(reg) == slot:
             saves[pc] = (reg, slot)
     calls = [pc for pc, word in enumerate(words[:restore_start]) if is_link_call(word)]
-    if (len(saves) != len(slots) or dict(saves.values()) != slots or len(calls) > 12
+    if (len(saves) != len(slots) or dict(saves.values()) != slots or len(calls) > 24
             or calls and (31 not in slots or max(saves) >= calls[0] or calls[-1] + 1 >= restore_start
                           or any(next_call - call < 2 for call, next_call in zip(calls, calls[1:])))):
         return None
