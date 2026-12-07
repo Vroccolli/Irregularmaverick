@@ -2,6 +2,9 @@
 
 Static function inventory of the USA PSP disc (ULUS-10068).
 
+The [Powered Up comparison](comparison/README.md) maps 1,087 matching
+function bodies between the two retail games after masking relocation operands.
+
 ## Results
 
 | Executable | Indexed entries | PSP import stubs | Functions excluding stubs | Total body bytes excluding stubs |

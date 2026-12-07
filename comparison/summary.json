@@ -1,0 +1,632 @@
+{
+  "minimum_body_bytes": 64,
+  "inputs": {
+    "hunter-x": {
+      "sha256": "b09b44b822b3159a3cfbe320e9556428f1e525b16497f6e7767b34e84134868a",
+      "relocations": {
+        "5": 8761,
+        "6": 9954,
+        "4": 22640
+      },
+      "sizes": {
+        "text_candidates": 5986,
+        "size_filtered_candidates": 4746
+      },
+      "imports": {
+        "InterruptManager": 3,
+        "sceGe_user": 5,
+        "sceDisplay": 7,
+        "sceCtrl": 4,
+        "sceSuspendForUser": 1,
+        "UtilsForUser": 5,
+        "ThreadManForUser": 29,
+        "SysMemUserForUser": 6,
+        "StdioForUser": 3,
+        "ModuleMgrForUser": 7,
+        "LoadExecForUser": 3,
+        "Kernel_Library": 2,
+        "IoFileMgrForUser": 12,
+        "scePsmf": 6,
+        "sceUtility": 9,
+        "sceMpeg": 24,
+        "sceSasCore": 21,
+        "sceAtrac3plus": 14,
+        "sceAudio": 9,
+        "sceUmdUser": 9,
+        "sceDmac": 1
+      }
+    },
+    "powered-up": {
+      "sha256": "fa6fcb100ca8f626d76963402d8a30865c2387138a5e0d9eef5baf36b5ce2a2f",
+      "relocations": {
+        "5": 11626,
+        "6": 14330,
+        "4": 27826
+      },
+      "sizes": {
+        "text_candidates": 6399,
+        "size_filtered_candidates": 4944
+      },
+      "imports": {
+        "InterruptManager": 3,
+        "sceGe_user": 5,
+        "sceDisplay": 6,
+        "sceCtrl": 4,
+        "sceSuspendForUser": 1,
+        "UtilsForUser": 5,
+        "ThreadManForUser": 34,
+        "SysMemUserForUser": 6,
+        "StdioForUser": 3,
+        "ModuleMgrForUser": 7,
+        "LoadExecForUser": 2,
+        "Kernel_Library": 2,
+        "IoFileMgrForUser": 12,
+        "sceLibFont": 8,
+        "sceHttp": 28,
+        "sceSsl": 2,
+        "sceNetInet": 16,
+        "sceNetApctl": 6,
+        "sceRtc": 1,
+        "sceOpenPSID": 1,
+        "scePsmf": 6,
+        "sceNetAdhocMatching": 2,
+        "sceUtility": 23,
+        "sceMpeg": 24,
+        "sceSasCore": 21,
+        "sceAtrac3plus": 14,
+        "sceAudio": 9,
+        "sceNetAdhocctl": 5,
+        "sceNetAdhoc": 15,
+        "sceNet": 4,
+        "scePower": 1,
+        "sceUmdUser": 9,
+        "sceDmac": 1
+      }
+    },
+    "trial": {
+      "sha256": "d69febf4a6ea1885af8edc5df4c4d36fedf5a72f51e42945af2d0067284f5229",
+      "relocations": {
+        "5": 3707,
+        "6": 4274,
+        "4": 9377
+      },
+      "sizes": {
+        "text_candidates": 3069,
+        "size_filtered_candidates": 2276
+      },
+      "imports": {
+        "InterruptManager": 3,
+        "sceGe_user": 5,
+        "sceDisplay": 7,
+        "sceCtrl": 4,
+        "sceSuspendForUser": 1,
+        "UtilsForUser": 5,
+        "ThreadManForUser": 29,
+        "SysMemUserForUser": 6,
+        "StdioForUser": 3,
+        "ModuleMgrForUser": 7,
+        "LoadExecForUser": 3,
+        "Kernel_Library": 2,
+        "IoFileMgrForUser": 12,
+        "scePsmf": 6,
+        "sceNetAdhocMatching": 2,
+        "sceUtility": 19,
+        "sceMpeg": 24,
+        "sceSasCore": 21,
+        "sceAtrac3plus": 14,
+        "sceAudio": 9,
+        "sceNetAdhocctl": 2,
+        "sceNetAdhoc": 2,
+        "sceNet": 2,
+        "sceUmdUser": 9,
+        "sceDmac": 1
+      }
+    }
+  },
+  "comparisons": {
+    "hunter-x-vs-powered-up": {
+      "raw": {
+        "pairs": 108,
+        "pairs_at_least_256_bytes": 29,
+        "pairs_at_least_512_bytes": 6,
+        "total_matched_bytes": 21180,
+        "examples": [
+          {
+            "bytes": 868,
+            "first": "08964758",
+            "second": "0890c194"
+          },
+          {
+            "bytes": 792,
+            "first": "08961ef8",
+            "second": "08909934"
+          },
+          {
+            "bytes": 776,
+            "first": "0897ff6c",
+            "second": "089279e8"
+          },
+          {
+            "bytes": 764,
+            "first": "089292f8",
+            "second": "0894240c"
+          },
+          {
+            "bytes": 740,
+            "first": "088063b0",
+            "second": "08806710"
+          },
+          {
+            "bytes": 532,
+            "first": "0891b424",
+            "second": "08934070"
+          },
+          {
+            "bytes": 496,
+            "first": "08805448",
+            "second": "088055dc"
+          },
+          {
+            "bytes": 416,
+            "first": "0897e624",
+            "second": "089260a0"
+          },
+          {
+            "bytes": 416,
+            "first": "08960e34",
+            "second": "08908870"
+          },
+          {
+            "bytes": 396,
+            "first": "08905094",
+            "second": "088f5a18"
+          },
+          {
+            "bytes": 392,
+            "first": "08905220",
+            "second": "088f5ba4"
+          },
+          {
+            "bytes": 360,
+            "first": "0890a540",
+            "second": "088fcd04"
+          },
+          {
+            "bytes": 352,
+            "first": "08806694",
+            "second": "088069f4"
+          },
+          {
+            "bytes": 348,
+            "first": "0890abac",
+            "second": "088fd370"
+          },
+          {
+            "bytes": 328,
+            "first": "0898ae00",
+            "second": "08a05fac"
+          }
+        ]
+      },
+      "normalized": {
+        "pairs": 1087,
+        "pairs_at_least_256_bytes": 395,
+        "pairs_at_least_512_bytes": 174,
+        "total_matched_bytes": 314032,
+        "examples": [
+          {
+            "bytes": 3012,
+            "first": "08989c88",
+            "second": "08a04e34"
+          },
+          {
+            "bytes": 2412,
+            "first": "08913e9c",
+            "second": "0892d428"
+          },
+          {
+            "bytes": 2412,
+            "first": "0880e5f0",
+            "second": "088110fc"
+          },
+          {
+            "bytes": 2308,
+            "first": "0890bfac",
+            "second": "088fe770"
+          },
+          {
+            "bytes": 2244,
+            "first": "0899132c",
+            "second": "08a0cf60"
+          },
+          {
+            "bytes": 2028,
+            "first": "089884bc",
+            "second": "08a03668"
+          },
+          {
+            "bytes": 1976,
+            "first": "0897eabc",
+            "second": "08926538"
+          },
+          {
+            "bytes": 1940,
+            "first": "0896a668",
+            "second": "089120a4"
+          },
+          {
+            "bytes": 1888,
+            "first": "0898c8fc",
+            "second": "08a07da4"
+          },
+          {
+            "bytes": 1732,
+            "first": "08968b5c",
+            "second": "08910598"
+          },
+          {
+            "bytes": 1728,
+            "first": "08965b70",
+            "second": "0890d5ac"
+          },
+          {
+            "bytes": 1680,
+            "first": "0896cebc",
+            "second": "089148f8"
+          },
+          {
+            "bytes": 1644,
+            "first": "0891a9e4",
+            "second": "08933630"
+          },
+          {
+            "bytes": 1584,
+            "first": "0896a038",
+            "second": "08911a74"
+          },
+          {
+            "bytes": 1568,
+            "first": "0896853c",
+            "second": "0890ff78"
+          }
+        ]
+      }
+    },
+    "hunter-x-vs-trial": {
+      "raw": {
+        "pairs": 128,
+        "pairs_at_least_256_bytes": 36,
+        "pairs_at_least_512_bytes": 7,
+        "total_matched_bytes": 26080,
+        "examples": [
+          {
+            "bytes": 1208,
+            "first": "08907ad4",
+            "second": "0884ca60"
+          },
+          {
+            "bytes": 868,
+            "first": "08964758",
+            "second": "0885e814"
+          },
+          {
+            "bytes": 792,
+            "first": "08961ef8",
+            "second": "0885bfb4"
+          },
+          {
+            "bytes": 776,
+            "first": "0897ff6c",
+            "second": "08879e64"
+          },
+          {
+            "bytes": 764,
+            "first": "089292f8",
+            "second": "0889402c"
+          },
+          {
+            "bytes": 740,
+            "first": "088063b0",
+            "second": "08806334"
+          },
+          {
+            "bytes": 532,
+            "first": "0891b424",
+            "second": "08886158"
+          },
+          {
+            "bytes": 496,
+            "first": "08805448",
+            "second": "088053cc"
+          },
+          {
+            "bytes": 416,
+            "first": "0897e624",
+            "second": "0887851c"
+          },
+          {
+            "bytes": 416,
+            "first": "08960e34",
+            "second": "0885aef0"
+          },
+          {
+            "bytes": 396,
+            "first": "08905094",
+            "second": "0884a020"
+          },
+          {
+            "bytes": 392,
+            "first": "08905220",
+            "second": "0884a1ac"
+          },
+          {
+            "bytes": 368,
+            "first": "0880b4b4",
+            "second": "0880b474"
+          },
+          {
+            "bytes": 360,
+            "first": "0890a540",
+            "second": "0884f4cc"
+          },
+          {
+            "bytes": 360,
+            "first": "0880b624",
+            "second": "0880b5e4"
+          }
+        ]
+      },
+      "normalized": {
+        "pairs": 1135,
+        "pairs_at_least_256_bytes": 435,
+        "pairs_at_least_512_bytes": 193,
+        "total_matched_bytes": 347688,
+        "examples": [
+          {
+            "bytes": 4516,
+            "first": "0896bd18",
+            "second": "08865c10"
+          },
+          {
+            "bytes": 3012,
+            "first": "08989c88",
+            "second": "088b4f00"
+          },
+          {
+            "bytes": 2412,
+            "first": "08913e9c",
+            "second": "0887f694"
+          },
+          {
+            "bytes": 2412,
+            "first": "0880e5f0",
+            "second": "0880e0ec"
+          },
+          {
+            "bytes": 2308,
+            "first": "0890bfac",
+            "second": "08850f38"
+          },
+          {
+            "bytes": 2244,
+            "first": "0899132c",
+            "second": "088bc604"
+          },
+          {
+            "bytes": 2156,
+            "first": "0892415c",
+            "second": "0888ee90"
+          },
+          {
+            "bytes": 2140,
+            "first": "088159dc",
+            "second": "08815610"
+          },
+          {
+            "bytes": 2028,
+            "first": "089884bc",
+            "second": "088b3734"
+          },
+          {
+            "bytes": 1976,
+            "first": "0897eabc",
+            "second": "088789b4"
+          },
+          {
+            "bytes": 1940,
+            "first": "0896a668",
+            "second": "08864560"
+          },
+          {
+            "bytes": 1888,
+            "first": "0898c8fc",
+            "second": "088b7bd4"
+          },
+          {
+            "bytes": 1732,
+            "first": "08968b5c",
+            "second": "08862a54"
+          },
+          {
+            "bytes": 1728,
+            "first": "08965b70",
+            "second": "0885fa68"
+          },
+          {
+            "bytes": 1680,
+            "first": "0896cebc",
+            "second": "08866db4"
+          }
+        ]
+      }
+    },
+    "powered-up-vs-trial": {
+      "raw": {
+        "pairs": 125,
+        "pairs_at_least_256_bytes": 29,
+        "pairs_at_least_512_bytes": 6,
+        "total_matched_bytes": 23392,
+        "examples": [
+          {
+            "bytes": 868,
+            "first": "0890c194",
+            "second": "0885e814"
+          },
+          {
+            "bytes": 792,
+            "first": "08909934",
+            "second": "0885bfb4"
+          },
+          {
+            "bytes": 776,
+            "first": "089279e8",
+            "second": "08879e64"
+          },
+          {
+            "bytes": 764,
+            "first": "0894240c",
+            "second": "0889402c"
+          },
+          {
+            "bytes": 740,
+            "first": "08806710",
+            "second": "08806334"
+          },
+          {
+            "bytes": 532,
+            "first": "08934070",
+            "second": "08886158"
+          },
+          {
+            "bytes": 496,
+            "first": "088055dc",
+            "second": "088053cc"
+          },
+          {
+            "bytes": 416,
+            "first": "089260a0",
+            "second": "0887851c"
+          },
+          {
+            "bytes": 416,
+            "first": "08908870",
+            "second": "0885aef0"
+          },
+          {
+            "bytes": 396,
+            "first": "088f5a18",
+            "second": "0884a020"
+          },
+          {
+            "bytes": 392,
+            "first": "088f5ba4",
+            "second": "0884a1ac"
+          },
+          {
+            "bytes": 360,
+            "first": "088fcd04",
+            "second": "0884f4cc"
+          },
+          {
+            "bytes": 352,
+            "first": "088069f4",
+            "second": "08806618"
+          },
+          {
+            "bytes": 348,
+            "first": "088fd370",
+            "second": "0884fb38"
+          },
+          {
+            "bytes": 328,
+            "first": "08a05fac",
+            "second": "088b6078"
+          }
+        ]
+      },
+      "normalized": {
+        "pairs": 1173,
+        "pairs_at_least_256_bytes": 408,
+        "pairs_at_least_512_bytes": 176,
+        "total_matched_bytes": 331316,
+        "examples": [
+          {
+            "bytes": 3012,
+            "first": "08a04e34",
+            "second": "088b4f00"
+          },
+          {
+            "bytes": 2412,
+            "first": "0892d428",
+            "second": "0887f694"
+          },
+          {
+            "bytes": 2412,
+            "first": "088110fc",
+            "second": "0880e0ec"
+          },
+          {
+            "bytes": 2308,
+            "first": "088fe770",
+            "second": "08850f38"
+          },
+          {
+            "bytes": 2244,
+            "first": "08a0cf60",
+            "second": "088bc604"
+          },
+          {
+            "bytes": 2028,
+            "first": "08a03668",
+            "second": "088b3734"
+          },
+          {
+            "bytes": 1976,
+            "first": "08926538",
+            "second": "088789b4"
+          },
+          {
+            "bytes": 1940,
+            "first": "089120a4",
+            "second": "08864560"
+          },
+          {
+            "bytes": 1888,
+            "first": "08a07da4",
+            "second": "088b7bd4"
+          },
+          {
+            "bytes": 1732,
+            "first": "08910598",
+            "second": "08862a54"
+          },
+          {
+            "bytes": 1728,
+            "first": "0890d5ac",
+            "second": "0885fa68"
+          },
+          {
+            "bytes": 1680,
+            "first": "089148f8",
+            "second": "08866db4"
+          },
+          {
+            "bytes": 1644,
+            "first": "08933630",
+            "second": "08885718"
+          },
+          {
+            "bytes": 1584,
+            "first": "08911a74",
+            "second": "08863f30"
+          },
+          {
+            "bytes": 1568,
+            "first": "0890ff78",
+            "second": "08862434"
+          }
+        ]
+      }
+    }
+  }
+}
