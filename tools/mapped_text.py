@@ -5,6 +5,7 @@ import struct
 from pathlib import Path
 
 from compare_builds import BASE, psp_text
+from local_switches import SwitchTables
 
 
 MAPPED_SHA256 = "a68f79b89a8976bf7bd7894a0f47579c7186fc3da18ff24352655f63c1a10afe"
@@ -34,6 +35,7 @@ class MappedText:
         if len(self.loaded) != len(self.text) or self.sha256 != MAPPED_SHA256:
             raise ValueError("Ghidra's mapped BOOT.BIN text differs from the pinned export")
         self.segments = load_segments(path)
+        self.switch_tables = SwitchTables(path)
         self.relocations = dict(moves)
         if len(self.relocations) != len(moves):
             raise ValueError("Duplicate relocation addresses are outside this verifier's scope")

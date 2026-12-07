@@ -91,8 +91,10 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
             if row.get(FRAME_POINTER) and not row.get(EXTENDED_ARGUMENTS):
                 raise ValueError(f"{address} has inconsistent frame pointer evidence")
             data_relocations = row.get("data_relocations", ())
+            switch_evidence = row.get("switch_tables", ())
             original = original_at(hunter, address, size, calls, data_relocations)
-            if digest(original) != row["psp_body_sha256"] or (not calls and not address_independent(original)):
+            switch_words = {table["word"] for table in switch_evidence}
+            if digest(original) != row["psp_body_sha256"] or (not calls and not address_independent(original, switch_words)):
                 raise ValueError(f"Original body or control flow mismatch at {address}")
             if row["kind"] == "powered-up":
                 prior = original_at(powered, row["powered_up_address"], size)
@@ -112,6 +114,13 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
                 if observed != data_relocations or digest(projected_body) != row["projected_body_sha256"]:
                     raise ValueError(f"Mapped operand evidence differs at {address}")
                 data_pairs += len(observed)
+            switches = ()
+            if switch_evidence:
+                if calls is None or not data_relocations or mapped is None:
+                    raise ValueError(f"{address} is missing the switch table relocation evidence")
+                switches = mapped.switch_tables.identify(int(address, 16), projected_body, data_relocations)
+                if [table.evidence() for table in switches] != switch_evidence:
+                    raise ValueError(f"{address} does not match the recorded switch tables")
             originals[row["symbol"]] = projected_body
             if row.get("scalar_cop1"):
                 if calls is not None or row["kind"] != "new":
@@ -128,7 +137,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
                 context = EXTENDED_ARGUMENTS if row.get(EXTENDED_ARGUMENTS) else row.get("call_register_context", False)
                 if row.get(FRAME_POINTER):
                     context = FRAME_POINTER
-                catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context)
+                catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context, switches)
             source_paths.add(row["source"])
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -285,6 +294,10 @@ class OutsideLoopProfile(ValueError):
     """The fixture exceeded the bounded visits to a backward branch target."""
 
 
+class OutsideSwitchProfile(ValueError):
+    """A fixture overwrote a local table with an unverified jump destination."""
+
+
 def original_loop_targets(instructions):
     targets = set()
     for pc, word in enumerate(instructions):
@@ -304,7 +317,7 @@ def call_instruction_profile(body):
 
 
 def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call,
-                         floating=None, extra=()):
+                         floating=None, extra=(), switches=()):
     instructions, loop_targets = call_instruction_profile(body)
     registers = [0] * 34
     registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
@@ -322,6 +335,9 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             condition = execute_cop1(word, registers, fpr, condition, read, write)
 
     visits = dict.fromkeys(loop_targets, 0)
+    switch_targets = {table.word: set(table.targets) for table in switches}
+    for pc, targets in switch_targets.items():
+        visits.update({(target - address) // 4: 0 for target in targets if target <= address + 4 * pc})
     pc = 0
     while pc < len(instructions):
         if pc in visits:
@@ -329,6 +345,14 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             if visits[pc] > LOOP_VISITS:
                 raise OutsideLoopProfile()
         instruction = instructions[pc]
+        if pc in switch_targets:
+            target = registers[1]
+            if target not in switch_targets[pc]:
+                raise OutsideSwitchProfile()
+            decisions.add((pc, target))
+            run(instructions[pc + 1], registers, read, write)
+            pc = (target - address) // 4
+            continue
         if instruction == 0x03E00008:
             target = registers[31]
             run(instructions[pc + 1], registers, read, write)
@@ -461,6 +485,25 @@ def branch_input_words(words):
     yield from joined_immediates(words)
 
 
+def switch_profile(address, switches):
+    initial = {}
+    destinations = {}
+    backward = False
+    for table in switches:
+        for index, target in enumerate(table.targets):
+            destinations.setdefault((table.word, target), []).append(index)
+            backward |= target <= address + 4 * table.word
+            initial.update((table.address + 4 * index + offset, value)
+                           for offset, value in enumerate(target.to_bytes(4, "little")))
+    return initial, destinations, backward
+
+
+def describe_control_outcome(pc, outcome):
+    if isinstance(outcome, bool):
+        return f"{pc * 4:02x}:{'taken' if outcome else 'fallthrough'}"
+    return f"{pc * 4:02x}:destination {outcome:08x}"
+
+
 def check_direct_calls(library, direct_calls):
     callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
@@ -503,7 +546,9 @@ def check_direct_calls(library, direct_calls):
     )
     comparisons = 0
     coverage = {}
-    for symbol, (address, body, evidence, context) in direct_calls.items():
+    for symbol, (address, body, evidence, context, *tables) in direct_calls.items():
+        switches = tables[0] if tables else ()
+        initial_tables, destinations, backward = switch_profile(address, switches)
         extended = context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
         saved_registers = (*range(16, 24), 30) if context == FRAME_POINTER else range(16, 24)
         argument_count = 8 if extended else 4
@@ -517,9 +562,9 @@ def check_direct_calls(library, direct_calls):
             function.argtypes = [ctypes.POINTER(environment_type), ctypes.POINTER(inputs_type)]
             function.restype = ctypes.c_uint32
         branches, seeds = branch_fixture_values(body)
-        directions = required_branch_directions(body, branches)
+        directions = required_branch_directions(body, branches) | destinations.keys()
         seen_branches = set()
-        call_coverage = CallCoverage(address, evidence, cyclic=bool(call_instruction_profile(body)[1]))
+        call_coverage = CallCoverage(address, evidence, cyclic=backward or bool(call_instruction_profile(body)[1]))
         tested = 0
         cases = [(*fixture, None, (), False) for fixture in fixtures]
         cases.extend((fixtures[0][0], 0x210000, 0x08402588, result, None, fields, False)
@@ -545,7 +590,14 @@ def check_direct_calls(library, direct_calls):
         if extended:
             cases.extend((fixtures[i % len(fixtures)][0], 0x210000, 0x08402588,
                           i % 4, (0, 1, 0x08804000)[i % 3], (), True) for i in range(24))
-        field_fixtures = FieldFixtures(directions, branch_input_words(call_instruction_profile(body)[0]))
+        if switches:
+            for value in range(max(len(table.targets) for table in switches)):
+                cases.extend((args, 0x210000, 0x08402588, result, value, (), True)
+                             for args in ((value, value, value, value, value),
+                                          (value, 0x1800, value, 0x2100, 0x3800))
+                             for result in (0, 1))
+        field_fixtures = FieldFixtures(directions, branch_input_words(call_instruction_profile(body)[0]),
+                                      initial_tables, destinations)
 
         def trials():
             yield from ((index, None) for index in range(len(cases)))
@@ -566,6 +618,7 @@ def check_direct_calls(library, direct_calls):
                     address, width, value = field
                     memory.update(((address + k) & MASK32, byte)
                                   for k, byte in enumerate(value.to_bytes(width, "little")))
+                memory.update(initial_tables)
                 ordinal = 0
 
                 def read(at, width):
@@ -607,8 +660,8 @@ def check_direct_calls(library, direct_calls):
             decisions = BranchTrace(expected_events) if field is None else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
-                                                *hooks(expected_events), extra=extra)
-            except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile):
+                                                *hooks(expected_events), extra=extra, switches=switches)
+            except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile, OutsideSwitchProfile):
                 continue
             if field is None:
                 field_fixtures.observe(index, decisions, seen_branches)
@@ -650,8 +703,7 @@ def check_direct_calls(library, direct_calls):
         if tested < 5 or missing_sites or missing_branches:
             coverage[symbol] = [
                 *([f"only {tested} admissible complete fixtures"] if tested < 5 else []),
-                *(f"{pc * 4:02x}:{'taken' if taken else 'fallthrough'}"
-                  for pc, taken in sorted(missing_branches)),
+                *(describe_control_outcome(pc, outcome) for pc, outcome in sorted(missing_branches)),
                 *missing_sites,
             ]
     return comparisons, coverage
@@ -1228,7 +1280,9 @@ def check_cop1_calls(library, bodies):
     gpr_pool = (0, 1, 2, 4, 0x2600, 0x2100, 0x3800, MASK32)
     comparisons = 0
     coverage = {}
-    for symbol, (address, body, evidence, context) in bodies.items():
+    for symbol, (address, body, evidence, context, *tables) in bodies.items():
+        switches = tables[0] if tables else ()
+        initial_tables, destinations, backward = switch_profile(address, switches)
         extended = context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
         saved_registers = (*range(16, 24), 30) if context == FRAME_POINTER else range(16, 24)
         inputs_type, context_type = {
@@ -1239,8 +1293,8 @@ def check_cop1_calls(library, bodies):
         words = [word for word, in struct.iter_unpack("<I", body)]
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
-        required = required_branch_directions(body, branches)
-        call_coverage = CallCoverage(address, evidence, cyclic=bool(call_instruction_profile(body)[1]))
+        required = required_branch_directions(body, branches) | destinations.keys()
+        call_coverage = CallCoverage(address, evidence, cyclic=backward or bool(call_instruction_profile(body)[1]))
         seen_branches = set()
         if library is not None:
             function = getattr(library, symbol)
@@ -1268,6 +1322,12 @@ def check_cop1_calls(library, bodies):
         fixtures.extend((0x16273849, 0x1800, i % 4, 0x2100, 0x3800) for i in range(len(overrides)))
         fixtures.extend((0x16273849, value, arg, 0x2100, 0x3800)
                         for value in dict.fromkeys(joined_immediates(words)) for arg in (0, 1, value))
+        switch_start = len(fixtures)
+        if switches:
+            for value in range(max(len(table.targets) for table in switches)):
+                fixtures.extend(((value, 0x1800, value, 0x2100, 0x3800),
+                                 (value, value, value, value, value)))
+        switch_stop = len(fixtures)
         boundary_start = len(fixtures)
         if branches and any(word >> 21 == 0x46000000 >> 21 and word & 63 in (50, 60, 62)
                             for word in words):
@@ -1279,7 +1339,8 @@ def check_cop1_calls(library, bodies):
         integer_fields = (*gpr_pool, *small_constants,
                           *(value << 16 for value in small_constants))
         sp, ra = 0x210000, 0x08402588
-        field_fixtures = FieldFixtures(required, (*boundary_words, *pool, *branch_input_words(words)))
+        field_fixtures = FieldFixtures(required, (*boundary_words, *pool, *branch_input_words(words)),
+                                      initial_tables, destinations)
 
         def trials():
             yield from ((index, None) for index in range(len(fixtures)))
@@ -1307,11 +1368,14 @@ def check_cop1_calls(library, bodies):
                     address, width, value = field
                     memory.update(((address + k) & MASK32, byte)
                                   for k, byte in enumerate(value.to_bytes(width, "little")))
+                memory.update(initial_tables)
                 ordinal = 0
 
                 def initial_byte(at):
                     if pointer is not None:
                         return (pointer >> (8 * (at & 3))) & 255
+                    if switch_start <= i < switch_stop and (i - switch_start) % 2 == 0:
+                        return (((i - switch_start) // 2) >> (8 * (at & 3))) & 255
                     if boundary is not None and (i % 3 or (at >> 2) % 4 != i % 4):
                         return (boundary >> (8 * (at & 3))) & 255
                     word = pool[i % len(pool)]
@@ -1355,8 +1419,10 @@ def check_cop1_calls(library, bodies):
             decisions = BranchTrace(expected_events) if field is None else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
-                                                *hooks(expected_events), floating=(fprs, initial_condition), extra=extra)
-            except (OutsideCop1Profile, OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile):
+                                                *hooks(expected_events), floating=(fprs, initial_condition),
+                                                extra=extra, switches=switches)
+            except (OutsideCop1Profile, OutsideDivisionProfile, OutsideIndirectProfile,
+                    OutsideLoopProfile, OutsideSwitchProfile):
                 continue
             if field is None:
                 field_fixtures.observe(i, decisions, seen_branches)
@@ -1440,8 +1506,10 @@ def main():
         raise ValueError(f"Missing COP1 call comparisons: {fp_call_gaps}")
     if args.record:
         version = subprocess.check_output([args.cc, "--version"], text=True).splitlines()[0]
+        wrappers = (*direct_calls.values(), *cop1_calls.values())
         indirect_counts = [sum("target_register" in site for site in evidence)
-                           for _, _, evidence, _ in (*direct_calls.values(), *cop1_calls.values())]
+                           for _, _, evidence, _, _ in wrappers]
+        switches = [table for _, _, _, _, tables in wrappers for table in tables]
         result = {
             "through_batch": args.through,
             "functions_linked": count,
@@ -1452,13 +1520,15 @@ def main():
             "direct_call_functions_compared": len(direct_calls),
             "direct_call_behavior_cases": call_cases,
             "conditional_direct_call_functions": sum(bool(branch_fixture_values(body)[0])
-                                                     for _, body, _, _ in direct_calls.values()),
+                                                     for _, body, _, _, _ in direct_calls.values()),
             "cop1_functions_compared": len(cop1),
             "cop1_behavior_cases": fp_cases,
             "cop1_call_functions_compared": len(cop1_calls),
             "cop1_call_behavior_cases": fp_call_cases,
             "indirect_call_functions_compared": sum(count > 0 for count in indirect_counts),
             "indirect_call_sites_verified": sum(indirect_counts),
+            "local_switch_tables_verified": len(switches),
+            "local_switch_destinations_compared": sum(len(set(table.targets)) for table in switches),
             "data_relocation_pairs_verified": data_pairs,
             "compiler": version,
             "batch_sha256": {

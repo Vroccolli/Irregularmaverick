@@ -73,6 +73,11 @@ game. Download the HTML and open it locally to inspect and filter the map.
   epilogue. Each epilogue must restore the same saved registers from the
   same stack slots. The comparison checks the memory reads in the order
   used by the epilogue reached on that fixture.
+- **Local switch tables.** The checker verifies the bounds check and
+  table load in the original PSP instructions. It resolves every table
+  entry from the executable's read-only data and relocation records.
+  The fixtures supply those relocated words and require an original
+  execution witness for every distinct destination before accepting C.
 - **Loops inside framed callers.** The checker interprets backward branches
   from the original PSP words. It compares all repeated calls and memory
   events in execution order and requires the recorded branch outcomes.

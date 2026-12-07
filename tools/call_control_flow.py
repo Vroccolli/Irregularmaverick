@@ -30,7 +30,7 @@ def frame_epilogues(words, frame, restores):
 
 
 def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
-                      constant_branch, relocated_target, volatile, extended=False):
+                      constant_branch, relocated_target, volatile, extended=False, switch_tables=()):
     words, frame, saves, restores, restore_start, calls = decoded
     entry = int(bool(frame))
     branch_match = any_branch if floating else is_branch
@@ -38,6 +38,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     translate = translate_cop1 if floating else translate_run
     branches = {pc: pc + 1 + immediate_signed(words[pc] & 65535)
                 for pc in range(entry, restore_start) if branch_match(words[pc])}
+    switches = {table.word: sorted({(target - address) // 4 for target in table.targets})
+                for table in switch_tables}
     last_save = max(saves, default=entry - 1)
     if branches and last_save >= min(branches):
         return None
@@ -45,14 +47,14 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     if exits is None:
         return None
     epilogues, interiors = exits
-    controls = set(saves) | set(calls) | branches.keys()
-    delays = {pc + 1 for pc in (*calls, *branches)}
+    controls = set(saves) | set(calls) | branches.keys() | switches.keys()
+    delays = {pc + 1 for pc in (*calls, *branches, *switches)}
     protected = delays | interiors
+    targets = set(branches.values()) | {target for destinations in switches.values() for target in destinations}
     if (controls & (protected | epilogues.keys())
             or delays & epilogues.keys()
             or last_save >= min(epilogues)
-            or any(not last_save < target <= restore_start or target in protected
-                   for target in branches.values())
+            or any(not last_save < target <= restore_start or target in protected for target in targets)
             or any(pc + 2 in interiors for pc in (*calls, *branches))):
         return None
     saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg != 31}
@@ -129,6 +131,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             return ()
         if pc in calls:
             return ((pc + 2, (available | writes(pc + 1) | volatile.keys()) - {31, HI, LO}),)
+        if pc in switches:
+            return [(target, available | writes(pc + 1)) for target in switches[pc]]
         if pc in branches:
             fixed, likely = branch_profile(pc)
             after_slot = available | writes(pc + 1)
@@ -156,6 +160,10 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             labels.add(target)
     loop_heads = {target for pc, target in branches.items()
                   if pc in states and target <= pc and branch_profile(pc)[0] is not False}
+    for pc, targets in switches.items():
+        if pc in states:
+            labels.update(targets)
+            loop_heads.update(target for target in targets if target <= pc)
     statements.extend(f"uint32_t visits_{target} = 0u;" for target in sorted(loop_heads))
 
     def instruction(pc, available, out):
@@ -194,6 +202,17 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             if reg in modified:
                 return None
             statements.append(f"memory->write(memory->context, sp + {slot}u, 4u, {names[reg]});")
+        elif pc in switches:
+            if 1 not in available:
+                return None
+            destination = f"switch_target_{pc}"
+            statements.append(f"uint32_t {destination} = {names[1]};")
+            if not instruction(pc + 1, available, statements):
+                return None
+            statements.append(f"switch ({destination}) {{")
+            statements.extend(f"case 0x{address + 4 * target:08x}u: goto block_{target};"
+                              for target in switches[pc])
+            statements.extend(["default: abort();", "}"])
         elif pc in branches:
             target = branches[pc]
             decoded_branch = branch_decode(words[pc], {reg: names[reg] for reg in available})

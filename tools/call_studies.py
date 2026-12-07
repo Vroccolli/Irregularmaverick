@@ -519,12 +519,14 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                 current_context = decode_context(projected_body)
             floating = any(map(has_cop1, words))
             frame_pointer = current_context and any(reg == 30 for reg, _ in current_context[3])
+            switch_tables = (mapped.switch_tables.identify(address, projected_body, data_relocations)
+                             if mapped and 0x00200008 in words else ())
             statements = (reconstruct_call(current_classic, address)
-                          if current_classic and not (floating or frame_pointer) else None)
+                          if current_classic and not (floating or frame_pointer or switch_tables) else None)
             expanded = statements is None
             if expanded and current_context:
                 multiple_exits = current_context[0].count(0x03E00008) > 1
-                if current_context[1] and not (multiple_exits or frame_pointer):
+                if current_context[1] and not (multiple_exits or frame_pointer or switch_tables):
                     if not floating and not indirect:
                         statements = translate_context(current_context, address)
                     statements = statements or translate_conditional_context(current_context, address, floating)
@@ -533,6 +535,7 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                         valid_stack_access=valid_stack_access,
                         is_indirect_call=is_indirect_call, constant_branch=constant_branch,
                         relocated_target=relocated_target, volatile=VOLATILE,
+                        switch_tables=switch_tables,
                     )
                     compact = control_flow_body(current_context, address, floating, extended=bool(frame_pointer), **options)
                     if compact and (not statements or len(compact) < len(statements)):
@@ -553,4 +556,5 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                     if call in direct_targets else {"word": call, "target_register": words[call] >> 21 & 31}
                     for call in calls
                 ]
-                yield f"{address:08x}", body, statements, metadata, expanded, projected_body, data_relocations, floating
+                yield (f"{address:08x}", body, statements, metadata, expanded, projected_body,
+                       data_relocations, floating, switch_tables)

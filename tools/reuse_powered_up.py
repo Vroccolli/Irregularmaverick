@@ -34,13 +34,13 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def address_independent(body):
+def address_independent(body, switch_words=()):
     for offset, (word,) in enumerate(struct.iter_unpack("<I", body)):
         opcode = word >> 26
         rs = (word >> 21) & 31
         if opcode in (2, 3) or (opcode == 0 and word & 63 == 9):
             return False
-        if opcode == 0 and word & 63 == 8 and rs != 31:
+        if opcode == 0 and word & 63 == 8 and rs != 31 and offset not in switch_words:
             return False
         if opcode in (1, 4, 5, 6, 7, 20, 21, 22, 23) or (
             opcode in (16, 17, 18) and rs == 8
@@ -181,7 +181,7 @@ def covered_call_candidates(wrappers, count, cache_path=None):
     cache = {}
     if cache_path is not None:
         checker_files = ("check_c_batch.py", "call_control_flow.py", "extended_call.py",
-                         "field_fixtures.py", "hilo_studies.py")
+                         "field_fixtures.py", "hilo_studies.py", "local_switches.py")
         version = digest(json.dumps([
             sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
         ]).encode())
@@ -198,17 +198,19 @@ def covered_call_candidates(wrappers, count, cache_path=None):
     for candidate in wrappers:
         if len(selected) == count:
             break
-        address, _, _, sites, context, projected, _, floating = candidate
-        if (floating or context in (EXTENDED_ARGUMENTS, FRAME_POINTER) or any("target_register" in site for site in sites)
+        address, _, _, sites, context, projected, _, floating, switches = candidate
+        if (floating or switches or context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
+                or any("target_register" in site for site in sites)
                 or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
-            key = digest(json.dumps([address, sites, context, floating, digest(projected)],
+            switch_evidence = [table.evidence() for table in switches]
+            key = digest(json.dumps([address, sites, context, floating, digest(projected), switch_evidence],
                                     sort_keys=True).encode())
             eligible = cache.get(key)
             if not isinstance(eligible, bool):
                 try:
                     check = check_cop1_calls if floating else check_direct_calls
                     _, gaps = check(
-                        None, {f"mhx_{address}": (int(address, 16), projected, sites, context)},
+                        None, {f"mhx_{address}": (int(address, 16), projected, sites, context, switches)},
                     )
                     eligible = not gaps
                 except ValueError:
@@ -357,7 +359,7 @@ def main():
     if selected_wrappers:
         new_sources = []
         source = f"src/mhx/call-batch-{number:03}.c"
-        for address, body, statements, metadata, context, projected, data_relocations, floating in selected_wrappers:
+        for address, body, statements, metadata, context, projected, data_relocations, floating, switches in selected_wrappers:
             symbol = f"mhx_{address}"
             new_sources.append((symbol, statements, context, floating))
             functions.append({
@@ -373,6 +375,7 @@ def main():
                 **({EXTENDED_ARGUMENTS: True} if context in (EXTENDED_ARGUMENTS, FRAME_POINTER) else {}),
                 **({FRAME_POINTER: True} if context == FRAME_POINTER else {}),
                 **({"cop1_call_context": True} if floating else {}),
+                **({"switch_tables": [table.evidence() for table in switches]} if switches else {}),
                 **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
                    if data_relocations else {}),
             })
