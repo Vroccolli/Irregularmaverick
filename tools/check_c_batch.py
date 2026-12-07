@@ -1126,6 +1126,9 @@ def check_cop1_calls(library, bodies):
 
     pool = tuple(map(encode_fp32, (0.0, -0.0, 0.125, -0.25, 0.5, 1.0, -1.0, 2.0, 4.0, 16.0, -32.0, 100.0)))
     alternate_pool = (*pool, *map(encode_fp32, (2 ** -10, -0.125, 0.25, 2.5, -2.0, 5.0, 8.0, 32.0, -100.0)))
+    # Binary32 neighbors on both sides of the signed and unsigned word boundaries.
+    boundary_words = (0x4EFFFFFF, 0x4F000000, 0x4F000001, 0x4F7FFFFF, 0x4F800000,
+                      0xCEFFFFFF, 0xCF000000, 0xCF000001, 0x00000000, 0x3F800000)
     gpr_pool = (0, 1, 2, 4, 0x2600, 0x2100, 0x3800, MASK32)
     comparisons = 0
     coverage = {}
@@ -1160,6 +1163,12 @@ def check_cop1_calls(library, bodies):
         fixtures.extend((0x16273849, 0x1800, i % 4, 0x2100, 0x3800) for i in range(len(overrides)))
         fixtures.extend((0x16273849, value, arg, 0x2100, 0x3800)
                         for value in dict.fromkeys(joined_immediates(words)) for arg in (0, 1, value))
+        boundary_start = len(fixtures)
+        if branches and any(word >> 21 == 0x46000000 >> 21 and word & 63 in (50, 60, 62)
+                            for word in words):
+            for boundary in boundary_words:
+                fixtures.extend((0x16273849, 0x1800, i % 4, boundary, 0x3800) for i in range(12))
+                fixtures.extend((0x16273849, 0x1800, boundary, 0x2100, arg) for arg in (0, 1, 0x3800, boundary))
         immediates = {word & 65535 for word in words if word >> 26 in (9, 10, 11, 12, 13, 14)}
         small_constants = tuple(sorted(immediates | {0, 1, 2, 4, 8, 0x10, 0x80, 0xFF, 0xFFFF}))
         integer_fields = (*gpr_pool, *small_constants,
@@ -1174,6 +1183,9 @@ def check_cop1_calls(library, bodies):
             saved = tuple((incoming[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
             alternate = i >= baseline_count
             available_float = alternate_pool if alternate else pool
+            boundary = boundary_words[(i - boundary_start) // 16] if i >= boundary_start else None
+            if boundary is not None:
+                available_float = (boundary, boundary, boundary, *pool)
             fprs = tuple(available_float[(i + lane * 3) % len(available_float)] for lane in range(32))
             initial_condition = i & 1
             result = pointer if pointer is not None else gpr_pool[(i // 5 if alternate else i) % len(gpr_pool)]
@@ -1186,6 +1198,8 @@ def check_cop1_calls(library, bodies):
                 def initial_byte(at):
                     if pointer is not None:
                         return (pointer >> (8 * (at & 3))) & 255
+                    if boundary is not None and (i % 3 or (at >> 2) % 4 != i % 4):
+                        return (boundary >> (8 * (at & 3))) & 255
                     word = pool[i % len(pool)]
                     if i >= len(gpr_pool):
                         key = (((at & ~3) ^ i * 0x9E3779B1) * 0x7FEB352D) & MASK32

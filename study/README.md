@@ -85,6 +85,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   restored stack and registers, ordered memory effects, and reached call sites.
   Additional fixtures vary memory fields, integer returns, and floating
   returns independently when the initial cases leave a call path uncovered.
+  Floating comparisons also use binary32 values around the signed and
+  unsigned 32-bit conversion boundaries.
 - **Relocated addresses.** Some direct-call routines construct data addresses
   from HI16 and LO16 instructions, including one high operand shared by
   multiple low operands. The checker resolves each pair using
@@ -139,7 +141,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 89 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 90 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
