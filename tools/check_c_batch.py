@@ -1003,6 +1003,7 @@ def check_cop1_calls(library, bodies):
         _fields_ = [("memory", Memory), ("call", callback)]
 
     pool = tuple(map(encode_fp32, (0.0, -0.0, 0.125, -0.25, 0.5, 1.0, -1.0, 2.0, 4.0, 16.0, -32.0, 100.0)))
+    alternate_pool = (*pool, *map(encode_fp32, (2 ** -10, -0.125, 0.25, 2.5, -2.0, 5.0, 8.0, 32.0, -100.0)))
     gpr_pool = (0, 1, 2, 4, 0x2600, 0x2100, 0x3800, MASK32)
     comparisons = 0
     coverage = {}
@@ -1023,13 +1024,23 @@ def check_cop1_calls(library, bodies):
             fixtures.extend(inputs for inputs, _, _ in seeds)
             fixtures.extend((0x16273849, 0x1800, 0x2600 if i & 1 else i % 32, 0x2100, 0x3800)
                             for i in range(768))
+        baseline_count = len(fixtures)
+        if branches:
+            fixtures.extend((0x16273849, 0x1800, 0x2600 if i & 1 else i % 256, 0x2100, 0x3800)
+                            for i in range(768))
+        immediates = {word & 65535 for word in words if word >> 26 in (9, 10, 11, 12, 13, 14)}
+        small_constants = tuple(sorted(immediates | {0, 1, 2, 4, 8, 0x10, 0x80, 0xFF, 0xFFFF}))
+        integer_fields = (*gpr_pool, *small_constants,
+                          *(value << 16 for value in small_constants))
         sp, ra = 0x210000, 0x08402588
 
         for i, incoming in enumerate(fixtures):
             saved = tuple((incoming[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
-            fprs = tuple(pool[(i + lane * 3) % len(pool)] for lane in range(32))
+            alternate = i >= baseline_count
+            available_float = alternate_pool if alternate else pool
+            fprs = tuple(available_float[(i + lane * 3) % len(available_float)] for lane in range(32))
             initial_condition = i & 1
-            result = gpr_pool[i % len(gpr_pool)]
+            result = gpr_pool[(i // 5 if alternate else i) % len(gpr_pool)]
             decisions = set()
 
             def hooks(events):
@@ -1041,7 +1052,10 @@ def check_cop1_calls(library, bodies):
                     if i >= len(gpr_pool):
                         key = (((at & ~3) ^ i * 0x9E3779B1) * 0x7FEB352D) & MASK32
                         key ^= key >> 16
-                        choices = pool if i % 3 else (*pool, *gpr_pool, 0x00010000, 0x00100000)
+                        if alternate:
+                            choices = alternate_pool if i % 4 == 0 else (*alternate_pool, *integer_fields)
+                        else:
+                            choices = pool if i % 3 else (*pool, *gpr_pool, 0x00010000, 0x00100000)
                         word = choices[key % len(choices)]
                     return (word >> (8 * (at & 3))) & 255
 
@@ -1062,7 +1076,9 @@ def check_cop1_calls(library, bodies):
                     integer = {reg: gpr_pool[(i + k + ordinal) % len(gpr_pool)]
                                for k, reg in enumerate(volatile)}
                     integer[2] = result
-                    floats = tuple(pool[(i + lane + ordinal) % len(pool)] for lane in range(20))
+                    fp_seed = i // 7 if alternate else i
+                    floats = tuple(available_float[(fp_seed + lane + ordinal) % len(available_float)]
+                                   for lane in range(20))
                     ordinal += 1
                     return integer, floats, (i + ordinal) & 1
 
