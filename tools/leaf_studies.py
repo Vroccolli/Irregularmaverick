@@ -1,5 +1,6 @@
 """Reconstruct selected straight-line Allegrex leaves as bounded C studies."""
 
+import re
 import struct
 
 
@@ -100,7 +101,7 @@ def accumulate(words):
     )
 
 
-def reconstruct(body):
+def reconstruct_simple(body):
     words = [word for word, in struct.iter_unpack("<I", body)]
     if words[-2] != 0x03E00008:
         return None
@@ -109,6 +110,124 @@ def reconstruct(body):
     if len(words) == 4:
         return accumulate((words[0], words[1], words[3]))
     return None
+
+
+ARITHMETIC = {33: "+", 35: "-", 36: "&", 37: "|", 38: "^"}
+
+
+def register_expression(word, values):
+    _, rs, rt, rd, _ = decode(word)
+    operation = word & 63
+    if operation in (0, 2, 3) and rs == 0 and rt in values:
+        shift = word >> 6 & 31
+        right = values[rt]
+        if operation == 3:
+            return rd, f"(({right} ^ 0x80000000u) >> {shift}u) - (0x80000000u >> {shift}u)"
+        direction = "<<" if operation == 0 else ">>"
+        return rd, f"{right} {direction} {shift}u"
+    if rs not in values or rt not in values or word >> 6 & 31:
+        return None
+    left, right = values[rs], values[rt]
+    if operation in (4, 6, 7):
+        shift = f"({left} & 31u)"
+        if operation == 7:
+            return rd, f"(({right} ^ 0x80000000u) >> {shift}) - (0x80000000u >> {shift})"
+        direction = "<<" if operation == 4 else ">>"
+        return rd, f"{right} {direction} {shift}"
+    if operation in (10, 11) and rd in values:
+        comparison = "==" if operation == 10 else "!="
+        return rd, f"{right} {comparison} 0u ? {left} : {values[rd]}"
+    if operation in ARITHMETIC:
+        return rd, f"{left} {ARITHMETIC[operation]} {right}"
+    if operation == 39:
+        return rd, f"~({left} | {right})"
+    if operation == 42:
+        return rd, f"({left} ^ 0x80000000u) < ({right} ^ 0x80000000u)"
+    if operation == 43:
+        return rd, f"{left} < {right}"
+    return None
+
+
+def immediate_expression(word, values):
+    opcode, rs, rt, _, immediate = decode(word)
+    if rs not in values:
+        return None
+    base = values[rs]
+    delta = immediate_signed(immediate)
+    address = f"{base} + ({delta}u)" if delta >= 0 else f"{base} - {-delta}u"
+    if opcode in LOADS:
+        width, sign = LOADS[opcode]
+        field = f"memory->read(memory->context, {address}, {width}u)"
+        if width < 4:
+            field = f"({field} & 0x{(1 << (width * 8)) - 1:x}u)"
+        if sign:
+            field = f"({field} ^ 0x{sign:x}u) - 0x{sign:x}u"
+        return rt, field
+    if opcode == 9:
+        return rt, address
+    if opcode == 15 and rs == 0:
+        return rt, f"0x{immediate << 16:08x}u"
+    if opcode in (12, 13, 14):
+        operator = {12: "&", 13: "|", 14: "^"}[opcode]
+        return rt, f"{base} {operator} 0x{immediate:x}u"
+    if opcode == 10:
+        return rt, f"({base} ^ 0x80000000u) < 0x{(delta & 0xffffffff) ^ 0x80000000:08x}u"
+    if opcode == 11:
+        return rt, f"{base} < 0x{delta & 0xffffffff:08x}u"
+    return None
+
+
+def reconstruct_straight_line(body):
+    words = [word for word, in struct.iter_unpack("<I", body)]
+    if len(words) > 24 or words.pop(-2) != 0x03E00008:
+        return None
+    values = REGISTERS.copy()
+    statements = []
+    declarations = []
+    called_memory = stored = False
+    for position, word in enumerate(words, 1):
+        if word == 0:
+            continue
+        opcode, rs, rt, _, immediate = decode(word)
+        if opcode in STORES:
+            if rs not in values or rt not in values:
+                return None
+            width = STORES[opcode]
+            offset = immediate_signed(immediate)
+            address = f"{values[rs]} + {offset & 0xffffffff:#x}u"
+            mask = "" if width == 4 else f" & 0x{(1 << (width * 8)) - 1:x}u"
+            statements.append(f"memory->write(memory->context, {address}, {width}u, {values[rt]}{mask});")
+            called_memory = stored = True
+            continue
+
+        decoded = register_expression(word, values) if opcode == 0 else immediate_expression(word, values)
+        if not decoded:
+            return None
+        dest, expression = decoded
+        if dest not in (0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25):
+            return None
+        called_memory |= opcode in LOADS
+        if dest == 0:
+            if opcode in LOADS:
+                statements.append(f"(void)({expression});")
+            continue
+        var = f"value_{position}"
+        values[dest] = var
+        declarations.append((len(statements), var))
+        statements.append(f"uint32_t {var} = {expression};")
+    if not stored and values[2] == REGISTERS[2]:
+        return None
+    statements.append(f"return {values[2]};")
+    for position, var in reversed(declarations):
+        if not any(re.search(rf"\b{var}\b", statement) for statement in statements[position + 1:]):
+            statements.insert(position + 1, f"(void){var};")
+    if not called_memory:
+        statements.insert(0, "(void)memory;")
+    return tuple(statements)
+
+
+def reconstruct(body):
+    return reconstruct_simple(body) or reconstruct_straight_line(body)
 
 
 def candidate_source(rows):

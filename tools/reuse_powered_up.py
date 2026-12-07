@@ -11,7 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from compare_builds import BASE, psp_text
-from leaf_studies import HEADER, candidate_source, reconstruct
+from leaf_studies import HEADER, candidate_source, reconstruct_simple, reconstruct_straight_line
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,14 +110,16 @@ def exact_candidates(hunter, powered, committed):
 
 def novel_candidates(hunter, excluded):
     for body, rows in hunter.items():
-        if len(body) not in (8, 16):
+        if not 8 <= len(body) <= 96:
             continue
-        statements = reconstruct(body)
+        simple = reconstruct_simple(body)
+        statements = simple or reconstruct_straight_line(body)
         if statements:
             for entry, clean in rows:
                 address = f"{entry:08x}"
                 if clean and address not in excluded:
-                    yield address, body, statements
+                    priority = 0 if simple else (1 if len(body) <= 24 else 2)
+                    yield address, body, statements, priority
 
 
 def main():
@@ -144,7 +146,7 @@ def main():
     remaining = [row for row in candidates if row[0] not in completed]
     additional = sorted(
         novel_candidates(hunter, completed | {row[0] for row in remaining}),
-        key=lambda row: (-len(row[1]), row[0]),
+        key=lambda row: (row[3], -len(row[1]), row[0]),
     )
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
@@ -186,7 +188,7 @@ def main():
     if new_count:
         new_sources = []
         source = f"src/mhx/batch-{number:03}.c"
-        for address, body, statements in additional[:new_count]:
+        for address, body, statements, _ in additional[:new_count]:
             symbol = f"mhx_{address}"
             new_sources.append((symbol, statements))
             functions.append({

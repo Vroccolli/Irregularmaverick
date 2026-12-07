@@ -1,0 +1,412 @@
+{
+  "batch": 5,
+  "powered_rock_commit": "a171352ed5e84b07a9eecfa499f4e0afeea231a2",
+  "hunter_x_elf_sha256": "b09b44b822b3159a3cfbe320e9556428f1e525b16497f6e7767b34e84134868a",
+  "powered_up_elf_sha256": "fa6fcb100ca8f626d76963402d8a30865c2387138a5e0d9eef5baf36b5ce2a2f",
+  "files_sha256": {
+    "src/mhx/leaf.h": "54733e0b9cd3a8bc5f65376b5ebe11af6d964835c3b1298eceb732742263cbbc",
+    "src/mhx/batch-005.c": "95eae86c98f4a24a0dd65054042f50ae37d953252c0baa560a81ae6395207066"
+  },
+  "functions": [
+    {
+      "hunter_x_address": "088187c8",
+      "kind": "new",
+      "symbol": "mhx_088187c8",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "a508069374b2e312e73a3983d9b5040d8224c676dbc16146dd8cbe303aef0f28"
+    },
+    {
+      "hunter_x_address": "088187d8",
+      "kind": "new",
+      "symbol": "mhx_088187d8",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "c1f35e481567f410e0dd17fb6b996a85c96860e659381d5b9cff800afd34a130"
+    },
+    {
+      "hunter_x_address": "088187fc",
+      "kind": "new",
+      "symbol": "mhx_088187fc",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "fc5d696495a8daabad412136154ac61a2be7ea2241715b137ea5c49d58585247"
+    },
+    {
+      "hunter_x_address": "08818844",
+      "kind": "new",
+      "symbol": "mhx_08818844",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "4d814780d18d89ee6bda761011c571bd7103d493f344665abbd5a66f66b6a6fd"
+    },
+    {
+      "hunter_x_address": "08820db8",
+      "kind": "new",
+      "symbol": "mhx_08820db8",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "c44fab173ab8b2c117f77e7d382b8d052f51d588255f21b5b0efd87126905b70"
+    },
+    {
+      "hunter_x_address": "0882152c",
+      "kind": "new",
+      "symbol": "mhx_0882152c",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "794cba0dcc10a06e5ad8a0c7dd467c45a5d804bac9cb5632f42641c6d62a7032"
+    },
+    {
+      "hunter_x_address": "08821598",
+      "kind": "new",
+      "symbol": "mhx_08821598",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "9f3252c0e2b4da40b19ae4276a3b7936793967c98d7210435b85de2942d6f518"
+    },
+    {
+      "hunter_x_address": "088215a8",
+      "kind": "new",
+      "symbol": "mhx_088215a8",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "dfd5d730b54c6eda6ac337157e67e8b11ad23c98f9d7b3786881026aa934ad1c"
+    },
+    {
+      "hunter_x_address": "08821744",
+      "kind": "new",
+      "symbol": "mhx_08821744",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "36f385790d4b075b828c14363675b4d667030fc4121ff4e2cf95024aaa12e04d"
+    },
+    {
+      "hunter_x_address": "08840af0",
+      "kind": "new",
+      "symbol": "mhx_08840af0",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "ce516c912c5f867d479c23f790f0d5f254f8f4ac023545a4c617be9b0754dfcd"
+    },
+    {
+      "hunter_x_address": "088bf9a0",
+      "kind": "new",
+      "symbol": "mhx_088bf9a0",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "343a74e33bc9672dbaf42b803d10cd9cd3bd44c668000e188344944f522dd9ea"
+    },
+    {
+      "hunter_x_address": "0891e688",
+      "kind": "new",
+      "symbol": "mhx_0891e688",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "8569d2915f53374f46ffdb2f1d7bc97346535c502e86fa11489bdcf02561199f"
+    },
+    {
+      "hunter_x_address": "0894e5c4",
+      "kind": "new",
+      "symbol": "mhx_0894e5c4",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "308937245c00af3f8fded816a61078decc4b5f7b634d83e883836567b9225a97"
+    },
+    {
+      "hunter_x_address": "089a4d08",
+      "kind": "new",
+      "symbol": "mhx_089a4d08",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "6f0046da55082a5750c6cab04cbb146fa96f0919aabc35546d564ddd7857d3c9"
+    },
+    {
+      "hunter_x_address": "089a4ef0",
+      "kind": "new",
+      "symbol": "mhx_089a4ef0",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "6f0046da55082a5750c6cab04cbb146fa96f0919aabc35546d564ddd7857d3c9"
+    },
+    {
+      "hunter_x_address": "089a4f00",
+      "kind": "new",
+      "symbol": "mhx_089a4f00",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 16,
+      "psp_body_sha256": "6f0046da55082a5750c6cab04cbb146fa96f0919aabc35546d564ddd7857d3c9"
+    },
+    {
+      "hunter_x_address": "08814ab4",
+      "kind": "new",
+      "symbol": "mhx_08814ab4",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "606d31e969975128909054e47085040d640b4d3022a4b3fda92a012b7d84bcef"
+    },
+    {
+      "hunter_x_address": "08820180",
+      "kind": "new",
+      "symbol": "mhx_08820180",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "29f030ba050cc5c38438326837e6a7723f2ee4caa7f6f9248188be72cacee6ad"
+    },
+    {
+      "hunter_x_address": "0882153c",
+      "kind": "new",
+      "symbol": "mhx_0882153c",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "081601c98c3c5ba32bb355817bdc596c2179f04e701397d59713a3860fd66f04"
+    },
+    {
+      "hunter_x_address": "08821874",
+      "kind": "new",
+      "symbol": "mhx_08821874",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "b8723d97c8a6fbb348f26c9f201d6d58032a012dccbfd6f95daa0c3a3aac715c"
+    },
+    {
+      "hunter_x_address": "088407f8",
+      "kind": "new",
+      "symbol": "mhx_088407f8",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "b42e2bd763ff13d79ad9ae26021b64fd8da7c3067cc4c12ffb68192d08253160"
+    },
+    {
+      "hunter_x_address": "08840844",
+      "kind": "new",
+      "symbol": "mhx_08840844",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "bd2dec7c38492d58efd788feaaa7d00d7d3eb3cddf0583a6f89b5cd718d905e2"
+    },
+    {
+      "hunter_x_address": "088d7dfc",
+      "kind": "new",
+      "symbol": "mhx_088d7dfc",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "b750aa21d46726b0725cc76821ee4aa1516f9e0fef8ee0627672fc9621d7b79b"
+    },
+    {
+      "hunter_x_address": "08920244",
+      "kind": "new",
+      "symbol": "mhx_08920244",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "dc54380d285a603bb07f50de2d92eae7dbd2088bc3664bb7860b1ea4af4142e6"
+    },
+    {
+      "hunter_x_address": "089249e0",
+      "kind": "new",
+      "symbol": "mhx_089249e0",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "5576f1b36e49f5a300fa1f5786cd3bf8d28c63fecadbabde3cc9fbc6e6c60921"
+    },
+    {
+      "hunter_x_address": "089251f8",
+      "kind": "new",
+      "symbol": "mhx_089251f8",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "5576f1b36e49f5a300fa1f5786cd3bf8d28c63fecadbabde3cc9fbc6e6c60921"
+    },
+    {
+      "hunter_x_address": "08949d0c",
+      "kind": "new",
+      "symbol": "mhx_08949d0c",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 12,
+      "psp_body_sha256": "7eddec2d12d1ce633b58ecd2abe449bbfa5f74bd09b64de0b9a8797930825d50"
+    },
+    {
+      "hunter_x_address": "088214d4",
+      "kind": "new",
+      "symbol": "mhx_088214d4",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 80,
+      "psp_body_sha256": "d6495072da586b958fcb8bef0cdb7289753e1e55dfa90ba2ccf591bc76b95d2e"
+    },
+    {
+      "hunter_x_address": "0880da28",
+      "kind": "new",
+      "symbol": "mhx_0880da28",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 52,
+      "psp_body_sha256": "6324f6b275a972dc7c4ae8f15980e1fab7967a91f07f1b0bb605b15a16446945"
+    },
+    {
+      "hunter_x_address": "08818510",
+      "kind": "new",
+      "symbol": "mhx_08818510",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 52,
+      "psp_body_sha256": "b756ba536b3083be7479e195b5adaf0d6aa371545a4bb792ea21828a8b1f4799"
+    },
+    {
+      "hunter_x_address": "08917304",
+      "kind": "new",
+      "symbol": "mhx_08917304",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 52,
+      "psp_body_sha256": "f1f3eab4cede00878deba03d287ac7cc3052ebd6a1b9d7d9f333f23b48b58e1c"
+    },
+    {
+      "hunter_x_address": "08922efc",
+      "kind": "new",
+      "symbol": "mhx_08922efc",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 52,
+      "psp_body_sha256": "a0e10ac906e8d1108f5357744465ecf4d557e4e0ff4912357f6603cdd1874beb"
+    },
+    {
+      "hunter_x_address": "088184e0",
+      "kind": "new",
+      "symbol": "mhx_088184e0",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 48,
+      "psp_body_sha256": "da2718cd02bea20d43d1768d403439c6e731cb4e4a40280af94c684571636a8b"
+    },
+    {
+      "hunter_x_address": "08818544",
+      "kind": "new",
+      "symbol": "mhx_08818544",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 48,
+      "psp_body_sha256": "6a7048d1dec87e09979aa5b6b54cd01e8864c0e3c49242def2be04e7f7937b1a"
+    },
+    {
+      "hunter_x_address": "0883f8e4",
+      "kind": "new",
+      "symbol": "mhx_0883f8e4",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 48,
+      "psp_body_sha256": "3bb8fff6c3bc42afd82368e5ddb0111322979f4b3094d632e4c92ab51b9209ce"
+    },
+    {
+      "hunter_x_address": "08921d44",
+      "kind": "new",
+      "symbol": "mhx_08921d44",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 48,
+      "psp_body_sha256": "9bfe660012bd1003911661092808ffc202eccfb71f89bdbb8a50015feea90da2"
+    },
+    {
+      "hunter_x_address": "089340f4",
+      "kind": "new",
+      "symbol": "mhx_089340f4",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 48,
+      "psp_body_sha256": "5fba9025a07e63c4cac9cc2f865cd5b12d8d3dbfbabf22ef370b78dfe2f546d2"
+    },
+    {
+      "hunter_x_address": "08963a6c",
+      "kind": "new",
+      "symbol": "mhx_08963a6c",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 40,
+      "psp_body_sha256": "571da48ba3f7b7d16afb2b9edab25f40701a0a9fa6b2346c5b3f587149e20255"
+    },
+    {
+      "hunter_x_address": "0897d6ac",
+      "kind": "new",
+      "symbol": "mhx_0897d6ac",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 40,
+      "psp_body_sha256": "0c6b39f61bdd304e3786da017ced79809b5044a46fa9bd4b6065020f8e756025"
+    },
+    {
+      "hunter_x_address": "08916dfc",
+      "kind": "new",
+      "symbol": "mhx_08916dfc",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 36,
+      "psp_body_sha256": "3a5d95fbb43c1447d1031ff6eeeeb7e216616ee88c779e07d24aef115177ccf5"
+    },
+    {
+      "hunter_x_address": "08916e20",
+      "kind": "new",
+      "symbol": "mhx_08916e20",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 36,
+      "psp_body_sha256": "be44c9c0b2b62d03087b4c4f355f29da801c75ce81151d8161a637168bb0c166"
+    },
+    {
+      "hunter_x_address": "08921d74",
+      "kind": "new",
+      "symbol": "mhx_08921d74",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 36,
+      "psp_body_sha256": "213c09e0ff139257a9371cc31acb32453fa8d4add061e5d2debc5dd04f14d1ea"
+    },
+    {
+      "hunter_x_address": "089228f4",
+      "kind": "new",
+      "symbol": "mhx_089228f4",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 36,
+      "psp_body_sha256": "c4e52e75bfcedcca548539b785f7e6eaf1e02a978643522b4b36b256d5b47eae"
+    },
+    {
+      "hunter_x_address": "08837dc4",
+      "kind": "new",
+      "symbol": "mhx_08837dc4",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 32,
+      "psp_body_sha256": "1d995e6c4deac7bfd17f2cc4cb3e6258d07acb9cb011dd3521c6d34122b5a2ee"
+    },
+    {
+      "hunter_x_address": "0891e54c",
+      "kind": "new",
+      "symbol": "mhx_0891e54c",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 32,
+      "psp_body_sha256": "c0db43c655b0f81558d46f33feecc9376fac6bf81c5d301070c5baaa78cdd3bd"
+    },
+    {
+      "hunter_x_address": "08922edc",
+      "kind": "new",
+      "symbol": "mhx_08922edc",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 32,
+      "psp_body_sha256": "e2d6e886d4022411b812b5ea8f0808343dcf10b01262ea36f5e33e36491a57dd"
+    },
+    {
+      "hunter_x_address": "08922794",
+      "kind": "new",
+      "symbol": "mhx_08922794",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 28,
+      "psp_body_sha256": "efd1c68f9f6835c5b3378dfc8231110fbf6a66ff851186a176691efe665a664a"
+    },
+    {
+      "hunter_x_address": "089a4cc8",
+      "kind": "new",
+      "symbol": "mhx_089a4cc8",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 28,
+      "psp_body_sha256": "ce8346fbe706c089ef62759aa436d2e96a93e4aa0abeb1760fd6abb1815d2c99"
+    },
+    {
+      "hunter_x_address": "089a4cec",
+      "kind": "new",
+      "symbol": "mhx_089a4cec",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 28,
+      "psp_body_sha256": "ce8346fbe706c089ef62759aa436d2e96a93e4aa0abeb1760fd6abb1815d2c99"
+    },
+    {
+      "hunter_x_address": "089a4f10",
+      "kind": "new",
+      "symbol": "mhx_089a4f10",
+      "source": "src/mhx/batch-005.c",
+      "body_bytes": 28,
+      "psp_body_sha256": "ce8346fbe706c089ef62759aa436d2e96a93e4aa0abeb1760fd6abb1815d2c99"
+    }
+  ]
+}

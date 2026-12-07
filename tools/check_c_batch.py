@@ -86,6 +86,8 @@ def original_leaf(body, inputs, read, write):
     registers = [0] * 32
     registers[2], registers[4:8] = inputs[0], inputs[1:]
     for word in instructions:
+        if word == 0:
+            continue
         opcode, rs, rt, rd = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 11 & 31
         left, right = registers[rs], registers[rt]
         immediate, signed = word & 65535, struct.unpack("<h", struct.pack("<H", word & 65535))[0]
@@ -101,16 +103,31 @@ def original_leaf(body, inputs, read, write):
             continue
         elif opcode == 9:
             value = left + signed
+        elif opcode == 10:
+            value = (left if left < 0x80000000 else left - 0x100000000) < signed
+        elif opcode == 11:
+            value = left < (signed & MASK32)
         elif opcode == 12:
             value = left & immediate
         elif opcode == 13:
             value = left | immediate
         elif opcode == 14:
             value = left ^ immediate
+        elif opcode == 15:
+            value = immediate << 16
         elif opcode == 0:
             destination = rd
+            shift = word >> 6 & 31
+            signed_left = left if left < 0x80000000 else left - 0x100000000
+            signed_right = right if right < 0x80000000 else right - 0x100000000
             value = {33: left + right, 35: left - right, 36: left & right,
-                     37: left | right, 38: left ^ right}[word & 63]
+                     37: left | right, 38: left ^ right, 39: ~(left | right),
+                     0: right << shift, 2: right >> shift, 3: signed_right >> shift,
+                     4: right << (left & 31), 6: right >> (left & 31),
+                     7: signed_right >> (left & 31),
+                     10: left if right == 0 else registers[rd],
+                     11: left if right != 0 else registers[rd],
+                     42: signed_left < signed_right, 43: left < right}[word & 63]
         else:
             raise ValueError(f"Unknown original leaf instruction {word:08x}")
         if destination:
@@ -141,12 +158,21 @@ def check_new_leaves(library, originals):
         function.restype = ctypes.c_uint32
         for inputs, word in fixtures:
             def memory_hooks(events):
+                memory = {}
+
                 def read(address, width):
                     events.append(("read", address, width))
-                    return word % (1 << (width * 8))
+                    return sum(
+                        memory.get((address + index) & MASK32,
+                                   ((word >> (8 * ((address + index) % 4))) ^ (address >> 4)) & 255)
+                        << (8 * index)
+                        for index in range(width)
+                    )
 
                 def write(address, width, value):
                     events.append(("write", address, width, value))
+                    for index, byte in enumerate(value.to_bytes(width, "little")):
+                        memory[(address + index) & MASK32] = byte
 
                 return read, write
 
