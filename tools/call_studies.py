@@ -57,16 +57,33 @@ typedef struct {
 """
 
 SAVED_REGISTERS = {*range(16, 24), 31}
+STACK_LOADS = {32: 1, 33: 2, 35: 4, 36: 1, 37: 2}
+STACK_STORES = {40: 1, 41: 2, 43: 4}
+
+
+def valid_stack_access(word, frame, saved_slots):
+    opcode, base = word >> 26, word >> 21 & 31
+    width = STACK_LOADS.get(opcode) or STACK_STORES.get(opcode)
+    if base != 29 or width is None:
+        return True
+    offset = immediate_signed(word & 65535)
+    limit = offset + width
+    if offset < 0 or offset % width:
+        return False
+    if limit <= frame:
+        return all(not (offset < slot + 4 and slot < limit) for slot in saved_slots)
+    # o32 places additional incoming arguments after the four register home slots.
+    return opcode in STACK_LOADS and frame + 16 <= offset and limit <= frame + 80
 
 
 def decode_context(body):
     words = tuple(word for word, in struct.iter_unpack("<I", body))
-    if not 7 <= len(words) <= 56 or words[-2] != 0x03E00008:
+    if not 7 <= len(words) <= 128 or words[-2] != 0x03E00008:
         return None
     if words[0] >> 16 != 0x27BD or words[-1] >> 16 != 0x27BD:
         return None
     frame = words[-1] & 0xFFFF
-    if not 16 <= frame <= 256 or frame % 8 or immediate_signed(words[0] & 0xFFFF) != -frame:
+    if not 16 <= frame <= 1024 or frame % 8 or immediate_signed(words[0] & 0xFFFF) != -frame:
         return None
     restore_start = len(words) - 2
     restores = []
@@ -87,7 +104,7 @@ def decode_context(body):
         if word >> 26 == 43 and word >> 21 & 31 == 29 and slots.get(reg) == slot:
             saves[pc] = (reg, slot)
     calls = [pc for pc, word in enumerate(words[:restore_start]) if word >> 26 == 3]
-    if (len(saves) != len(slots) or dict(saves.values()) != slots or not 1 <= len(calls) <= 4
+    if (len(saves) != len(slots) or dict(saves.values()) != slots or not 1 <= len(calls) <= 8
             or max(saves) >= calls[0] or calls[-1] + 1 >= restore_start
             or any(next_call - call < 2 for call, next_call in zip(calls, calls[1:]))):
         return None
@@ -112,15 +129,9 @@ def translate_context(decoded, address):
     used_slots = {slot for _, slot in restores}
     start = 1
     for pc in sorted((*saves, *calls, restore_start)):
-        for word in words[start:pc + (2 if pc in calls else 0)]:
-            op, rs = word >> 26, word >> 21 & 31
-            if rs == 29 and op in (32, 33, 35, 36, 37, 40, 41, 43):
-                offset = immediate_signed(word & 0xFFFF)
-                width = 4 if op in (35, 43) else 2 if op in (33, 37, 41) else 1
-                if offset < 0 or offset + width > frame or any(
-                    offset < slot + 4 and slot < offset + width for slot in used_slots
-                ):
-                    return None
+        if any(not valid_stack_access(word, frame, used_slots)
+               for word in words[start:pc + (2 if pc in calls else 0)]):
+            return None
         run = translate_run(enumerate(words[start:pc], start + 1), values, saved)
         if not run:
             return None
@@ -169,7 +180,7 @@ def constant_branch(word):
 def translate_conditional_context(decoded, address):
     words, frame, saves, restores, restore_start, calls = decoded
     branches = [pc for pc in range(1, restore_start) if is_branch(words[pc])]
-    if not 1 <= len(branches) <= 4 or max(saves) >= branches[0]:
+    if not 1 <= len(branches) <= 6 or max(saves) >= branches[0]:
         return None
     slots = {slot for _, slot in restores}
     controls = sorted((*saves, *calls, *branches, restore_start))
@@ -180,15 +191,9 @@ def translate_conditional_context(decoded, address):
             return None
     if set(controls).intersection(delay_slots):
         return None
-    for pc, word in enumerate(words[1:restore_start], 1):
-        opcode, base = word >> 26, word >> 21 & 31
-        if pc not in saves and base == 29 and opcode in (32, 33, 35, 36, 37, 40, 41, 43):
-            offset = immediate_signed(word & 65535)
-            width = 4 if opcode in (35, 43) else 2 if opcode in (33, 37, 41) else 1
-            if offset < 0 or offset + width > frame or any(
-                offset < slot + 4 and slot < offset + width for slot in slots
-            ):
-                return None
+    if any(pc not in saves and not valid_stack_access(word, frame, slots)
+           for pc, word in enumerate(words[1:restore_start], 1)):
+        return None
 
     saved = {reg: f"in->saved[{reg - 16}]" for reg, _ in restores if reg != 31}
     incoming = {reg: value.replace("in->", "in->base.registers.") for reg, value in REGISTERS.items()}
@@ -268,7 +273,7 @@ def translate_conditional_context(decoded, address):
         return statements
 
     body = path(1, incoming.copy())
-    if not body:
+    if not body or len(body) > 560:
         return None
     return (
         "const mhx_memory *memory = &environment->memory;",
@@ -310,13 +315,8 @@ def reconstruct_call(decoded, address):
     del values[31]
     # Keep the caller's private return slot out of the generic stack operations.
     interior = words[1:save] + words[save + 1:-3]
-    for word in interior:
-        op, rs = word >> 26, word >> 21 & 31
-        if rs == 29 and op in (32, 33, 35, 36, 37, 40, 41, 43):
-            offset = immediate_signed(word & 0xFFFF)
-            width = 4 if op in (35, 43) else 2 if op in (33, 37, 41) else 1
-            if offset < 0 or offset + width > frame or (offset < slot + 4 and slot < offset + width):
-                return None
+    if any(not valid_stack_access(word, frame, (slot,)) for word in interior):
+        return None
 
     statements = ["const mhx_memory *memory = &environment->memory;",
                   f"uint32_t sp = in->sp - {frame}u;"]

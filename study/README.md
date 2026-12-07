@@ -31,7 +31,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   accesses, the call target and link, the adjusted stack pointer, four
   argument registers, and the return value. The original-word runner also
   checks the restored stack pointer, return address, and saved integer
-  registers. In routines with chained calls, the mock supplies volatile
+  registers. The memory checks include aligned reads of incoming arguments
+  passed on the stack. In routines with chained calls, the mock supplies volatile
   integer register values, so later argument setup can depend on them.
   Mock calls also perform an observable memory write. When a target is a
   PSP import stub, the manifest identifies it and the checks cover the
@@ -96,7 +97,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 26 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 42 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
