@@ -13,7 +13,7 @@ from pathlib import Path
 from call_studies import CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
 from leaf_studies import (
-    HEADER, candidate_source, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
+    HEADER, candidate_source, is_branch, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
 from mapped_text import MappedText
 
@@ -136,6 +136,34 @@ def novel_candidates(hunter, excluded, mapped=None):
                 yield address, body, statements, priority, projected, relocations
 
 
+def covered_call_candidates(wrappers, count):
+    # The original-word screen runs before a candidate enters the batch.
+    # The integration check still needs the linked native implementation.
+    from check_c_batch import check_direct_calls
+
+    selected = []
+    skipped = 0
+    for candidate in wrappers:
+        if len(selected) == count:
+            break
+        address, _, _, sites, context, projected, _ = candidate
+        if any(is_branch(word) for word, in struct.iter_unpack("<I", projected)):
+            try:
+                _, gaps = check_direct_calls(
+                    None, {f"mhx_{address}": (int(address, 16), projected, sites, context)},
+                )
+            except ValueError:
+                skipped += 1
+                continue
+            if gaps:
+                skipped += 1
+                continue
+        selected.append(candidate)
+    if skipped:
+        print(f"Deferred {skipped} candidates whose original call or branch paths need more fixtures")
+    return selected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hunter-x", type=Path, required=True)
@@ -177,7 +205,9 @@ def main():
     if not args.apply:
         return
     new_count = max(0, BATCH_SIZE - len(remaining))
-    if len(additional) + len(wrappers) < new_count:
+    needed_wrappers = max(0, new_count - len(additional))
+    selected_wrappers = covered_call_candidates(wrappers, needed_wrappers) if needed_wrappers else []
+    if len(additional) + len(selected_wrappers) < new_count:
         raise SystemExit("Fewer than 50 supported candidates remain for a future batch.")
 
     files = {}
@@ -230,7 +260,7 @@ def main():
     if new_count > len(additional):
         new_sources = []
         source = f"src/mhx/call-batch-{number:03}.c"
-        for address, body, statements, metadata, context, projected, data_relocations in wrappers[:new_count - len(additional)]:
+        for address, body, statements, metadata, context, projected, data_relocations in selected_wrappers:
             symbol = f"mhx_{address}"
             new_sources.append((symbol, statements, context))
             functions.append({

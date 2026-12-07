@@ -171,6 +171,34 @@ def execute_integer(word, registers, read, write):
         registers[destination] = value & MASK32
 
 
+def branch_step(instructions, pc, registers, read, write, decisions):
+    word = instructions[pc]
+    op = word >> 26
+    rs, rt = (word >> 21) & 31, (word >> 16) & 31
+    left, right = registers[rs], registers[rt]
+    signed = left if left < 0x80000000 else left - 0x100000000
+    if op in (4, 20):
+        taken = left == right
+    elif op in (5, 21):
+        taken = left != right
+    elif op in (6, 22):
+        taken = signed <= 0
+    elif op in (7, 23):
+        taken = signed > 0
+    elif op == 1 and rt in (0, 1, 2, 3):
+        taken = (signed < 0) if rt in (0, 2) else (signed >= 0)
+    else:
+        return None
+    decisions.add((pc, taken))
+    if taken or not (op >= 20 or (op == 1 and rt in (2, 3))):
+        execute_integer(instructions[pc + 1], registers, read, write)
+    delta = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
+    following = pc + (1 + delta if taken else 2)
+    if not pc + 1 < following < len(instructions):
+        raise ValueError("Original function produced a non-forward or out-of-range jump")
+    return following
+
+
 def original_leaf(body, inputs, read, write, decisions):
     instructions = [word for word, in struct.iter_unpack("<I", body)]
     registers = [0] * 32
@@ -182,48 +210,27 @@ def original_leaf(body, inputs, read, write, decisions):
         if word == 0x03E00008:
             execute_integer(instructions[pc + 1], registers, read, write)
             return registers[2]
-        op = word >> 26
-        rs, rt = (word >> 21) & 31, (word >> 16) & 31
-        left, right = registers[rs], registers[rt]
-        signed = left if left < 0x80000000 else left - 0x100000000
-        if op in (4, 20):
-            taken = left == right
-        elif op in (5, 21):
-            taken = left != right
-        elif op in (6, 22):
-            taken = signed <= 0
-        elif op in (7, 23):
-            taken = signed > 0
-        elif op == 1 and rt in (0, 1, 2, 3):
-            taken = (signed < 0) if rt in (0, 2) else (signed >= 0)
-        else:
+        following = branch_step(instructions, pc, registers, read, write, decisions)
+        if following is None:
             execute_integer(word, registers, read, write)
             pc += 1
-            continue
-        decisions.add((pc, taken))
-        if taken or not (op >= 20 or (op == 1 and rt in (2, 3))):
-            execute_integer(instructions[pc + 1], registers, read, write)
-        delta = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
-        following = pc + (1 + delta if taken else 2)
-        if not pc + 1 < following < len(instructions):
-            raise ValueError("Original leaf produced a non-forward or out-of-range jump")
-        pc = following
+        else:
+            pc = following
     raise ValueError("Original leaf exited without an owned return")
 
 
-def original_fixed_frame(address, body, inputs, sp, ra, saved, read, write, call):
+def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call):
     instructions = [word for word, in struct.iter_unpack("<I", body)]
     registers = [0] * 32
     registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
     registers[16:24] = saved
     pc = 0
-    calls = 0
     while pc < len(instructions):
         instruction = instructions[pc]
         if instruction == 0x03E00008:
             target = registers[31]
             execute_integer(instructions[pc + 1], registers, read, write)
-            if target != ra or registers[29] != sp or tuple(registers[16:24]) != saved or not calls:
+            if target != ra or registers[29] != sp or tuple(registers[16:24]) != saved:
                 raise ValueError(f"{address:08x} did not restore the incoming call frame")
             return registers[2]
         if instruction >> 26 == 3:
@@ -240,12 +247,27 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, read, write, call
                 for volatile in (1, 3, *range(4, 16), 24, 25):
                     registers[volatile] = 0xBAD01000 + volatile
                 registers[2] = result
-            calls += 1
             pc += 2
         else:
-            execute_integer(instruction, registers, read, write)
-            pc += 1
+            following = branch_step(instructions, pc, registers, read, write, decisions)
+            if following is None:
+                execute_integer(instruction, registers, read, write)
+                pc += 1
+            else:
+                pc = following
     raise ValueError(f"{address:08x} did not return")
+
+
+DIRECT_BRANCH_CASES = {
+    # Vary nested field guards independently of the mocked child return.
+    "mhx_08840324": (
+        (0, ((36, 1, 1),)),
+        (1, ((36, 1, 1), (334, 2, 2), (37, 1, 0x10))),
+        (1, ((36, 1, 1), (334, 2, 2), (37, 1, 0x11))),
+    ),
+    "mhx_088bf59c": ((1, ((38, 1, 0), (219, 1, 1))),),
+    "mhx_08943314": ((1, ((124, 1, 1), (38, 1, 0))),),
+}
 
 
 def check_direct_calls(library, direct_calls):
@@ -283,21 +305,38 @@ def check_direct_calls(library, direct_calls):
         ((0xFFFFFFFF, 0x4800, 0xF0400080, 0x208, 0x225), 0x0020F800, 0x08540204, 47),
     )
     comparisons = 0
+    coverage = {}
     for symbol, (address, body, evidence, context) in direct_calls.items():
-        function = getattr(library, symbol)
-        environment_type, inputs_type = (ContextEnvironment, ContextInputs) if context else (Environment, Inputs)
-        function.argtypes = [ctypes.POINTER(environment_type), ctypes.POINTER(inputs_type)]
-        function.restype = ctypes.c_uint32
-        for inputs, sp, ra, result in fixtures:
+        if library is not None:
+            function = getattr(library, symbol)
+            environment_type, inputs_type = (ContextEnvironment, ContextInputs) if context else (Environment, Inputs)
+            function.argtypes = [ctypes.POINTER(environment_type), ctypes.POINTER(inputs_type)]
+            function.restype = ctypes.c_uint32
+        branches, seeds = branch_fixture_values(body)
+        directions = required_branch_directions(body, branches)
+        seen_branches = set()
+        seen_sites = set()
+        expected_sites = [(int(site["target"], 16), address + 4 * (site["word"] + 2)) for site in evidence]
+        cases = [(*fixture, None, ()) for fixture in fixtures]
+        cases.extend((fixtures[0][0], 0x210000, 0x08402588, result, None, fields)
+                     for result, fields in DIRECT_BRANCH_CASES.get(symbol, ()))
+        cases.extend((inputs, 0x210000, 0x08402588, seed, seed, ()) for inputs, seed, _ in seeds)
+        for inputs, sp, ra, result, seed, fields in cases:
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
 
             def hooks(events):
-                memory = {}
+                memory = {
+                    (inputs[1] + offset + index) & MASK32: byte
+                    for offset, width, value in fields
+                    for index, byte in enumerate(value.to_bytes(width, "little"))
+                }
                 ordinal = 0
 
                 def read(at, width):
                     events.append(("read", at, width))
-                    return sum(memory.get((at + index) & MASK32, ((at + index) >> 2 ^ 0x6E) & 255)
+                    return sum(memory.get((at + index) & MASK32,
+                                          ((at + index) >> 2 ^ 0x6E) & 255 if seed is None
+                                          else (seed >> (index * 8)) & 255)
                                << (8 * index) for index in range(width))
 
                 def write(at, width, value):
@@ -322,33 +361,47 @@ def check_direct_calls(library, direct_calls):
                 return read, write, call
 
             expected_events = []
-            expected = original_fixed_frame(address, body, inputs, sp, ra, saved, *hooks(expected_events))
-            call_events = [event for event in expected_events if event[0] == "call"]
-            expected_sites = [(int(site["target"], 16), address + 4 * (site["word"] + 2)) for site in evidence]
-            if [event[1:3] for event in call_events] != expected_sites:
+            expected = original_fixed_frame(address, body, inputs, sp, ra, saved, seen_branches,
+                                            *hooks(expected_events))
+            actual_sites = [event[1:3] for event in expected_events if event[0] == "call"]
+            used_sites = set(actual_sites)
+            if actual_sites != [site for site in expected_sites if site in used_sites]:
                 raise ValueError(f"Original call event does not match the recorded target/link for {symbol}")
-            actual_events = []
-            read, write, call = hooks(actual_events)
-            memory = Memory(None, READ(lambda _, at, width: read(at, width)),
-                            WRITE(lambda _, at, width, value: write(at, width, value)))
-            state = Inputs(*inputs, sp, ra)
-            if context:
-                def invoke(_, target, link, stack, args, output):
-                    actual = call(target, link, stack, args[:4])
-                    for i, reg in enumerate(volatile):
-                        output.contents[i] = actual[reg]
+            seen_sites.update(used_sites)
+            if library is not None:
+                actual_events = []
+                read, write, call = hooks(actual_events)
+                memory = Memory(None, READ(lambda _, at, width: read(at, width)),
+                                WRITE(lambda _, at, width, value: write(at, width, value)))
+                state = Inputs(*inputs, sp, ra)
+                if context:
+                    def invoke(_, target, link, stack, args, output):
+                        actual = call(target, link, stack, args[:4])
+                        for i, reg in enumerate(volatile):
+                            output.contents[i] = actual[reg]
 
-                environment = ContextEnvironment(memory, context_callback(invoke))
-                state = ContextInputs(state, saved_regs(*saved))
-            else:
-                environment = Environment(
-                    memory, callback(lambda _, target, link, stack, args: call(target, link, stack, args[:4])),
-                )
-            returned = function(ctypes.byref(environment), ctypes.byref(state))
-            if returned != expected or actual_events != expected_events:
-                raise ValueError(f"Direct-call behavior diverged for {symbol}, inputs {inputs}")
+                    environment = ContextEnvironment(memory, context_callback(invoke))
+                    state = ContextInputs(state, saved_regs(*saved))
+                else:
+                    environment = Environment(
+                        memory, callback(lambda _, target, link, stack, args: call(target, link, stack, args[:4])),
+                    )
+                returned = function(ctypes.byref(environment), ctypes.byref(state))
+                if returned != expected or actual_events != expected_events:
+                    raise ValueError(f"Direct-call behavior diverged for {symbol}, inputs {inputs}")
             comparisons += 1
-    return comparisons
+            if seed is not None and directions <= seen_branches and set(expected_sites) == seen_sites:
+                break
+        missing_sites = set(expected_sites) - seen_sites
+        missing_branches = directions - seen_branches
+        if missing_sites or missing_branches:
+            coverage[symbol] = [
+                *(f"{pc * 4:02x}:{'taken' if taken else 'fallthrough'}"
+                  for pc, taken in sorted(missing_branches)),
+                *(f"call at +0x{link - address - 8:x} to 0x{target:08x}"
+                  for target, link in sorted(missing_sites)),
+            ]
+    return comparisons, coverage
 
 
 def branch_fixture_values(original):
@@ -373,6 +426,40 @@ def branch_fixture_values(original):
     return branches, cases
 
 
+def branch_source_is_unsigned_load(instructions, branch, register, branches):
+    """Prove the source register still holds an unsigned byte or halfword load."""
+    for pc in range(branch - 1, -1, -1):
+        word = instructions[pc]
+        opcode = word >> 26
+        if opcode in (2, 3) or word == 0x03E00008:
+            return False
+        if pc in branches or opcode in (40, 41, 43) or word == 0:
+            continue
+        if opcode == 0:
+            destination = word >> 11 & 31
+        elif opcode in (9, 10, 11, 12, 13, 14, 15, 32, 33, 35, 36, 37):
+            destination = word >> 16 & 31
+        else:
+            return False
+        if destination != register:
+            continue
+        # A compare writes 0 or 1. It cannot invalidate an earlier unsigned
+        # load proof, including when a branch-likely instruction annuls it.
+        if opcode in (10, 11):
+            continue
+        if opcode not in (36, 37) or pc - 1 in branches:
+            return False
+        for predecessor in branches:
+            if predecessor >= pc:
+                continue
+            relative = int.from_bytes((instructions[predecessor] & 65535).to_bytes(2, "little"),
+                                      "little", signed=True)
+            if pc < predecessor + 1 + relative <= branch:
+                return False
+        return True
+    return False
+
+
 def required_branch_directions(original, branches):
     instructions = [word for word, in struct.iter_unpack("<I", original)]
     directions = set()
@@ -384,6 +471,10 @@ def required_branch_directions(original, branches):
         elif rs == 0 and opcode in (6, 7, 22, 23):
             outcomes = (opcode in (6, 22),)
         elif rs == 0 and opcode == 1 and rt in (0, 1, 2, 3):
+            outcomes = (bool(rt & 1),)
+        elif opcode == 1 and rt in (0, 1, 2, 3) and branch_source_is_unsigned_load(
+            instructions, pc, rs, branches,
+        ):
             outcomes = (bool(rt & 1),)
         else:
             outcomes = (False, True)
@@ -582,10 +673,12 @@ def main():
     leaf_cases, branch_results = check_new_leaves(
         library, {symbol: body for symbol, body in originals.items() if symbol not in direct_calls},
     )
-    call_cases = check_direct_calls(library, direct_calls)
+    call_cases, call_gaps = check_direct_calls(library, direct_calls)
     uncovered = {name: gaps for name, gaps in branch_results.items() if gaps}
     if uncovered:
         raise ValueError(f"Missing branch-direction comparisons: {uncovered}")
+    if call_gaps:
+        raise ValueError(f"Missing conditional call comparisons: {call_gaps}")
     if args.record:
         version = subprocess.check_output([args.cc, "--version"], text=True).splitlines()[0]
         result = {
@@ -597,6 +690,8 @@ def main():
             "branched_functions_compared": len(branch_results),
             "direct_call_functions_compared": len(direct_calls),
             "direct_call_behavior_cases": call_cases,
+            "conditional_direct_call_functions": sum(bool(branch_fixture_values(body)[0])
+                                                     for _, body, _, _ in direct_calls.values()),
             "data_relocation_pairs_verified": data_pairs,
             "compiler": version,
             "batch_sha256": {

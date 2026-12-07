@@ -36,6 +36,12 @@ game. Download the HTML and open it locally to inspect and filter the map.
   Mock calls also perform an observable memory write. When a target is a
   PSP import stub, the manifest identifies it and the checks cover the
   game's call boundary. The import itself remains outside the C inventory.
+- **Conditional calls.** Fixed-frame routines may branch around calls or
+  choose between call sites. The checker compares the ordered call sites
+  actually reached in a fixture and requires coverage of every recorded
+  site and each required branch direction across the fixtures. When a
+  signed branch reads an unchanged unsigned byte or halfword load, the
+  checker proves the fixed outcome from the original instructions.
 - **Relocated addresses.** Some direct-call routines construct data addresses
   from HI16 and LO16 instructions, including one high operand shared by
   multiple low operands. The checker resolves each pair using
@@ -90,7 +96,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 25 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 26 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

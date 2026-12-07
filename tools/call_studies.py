@@ -3,7 +3,7 @@
 import struct
 
 from compare_builds import BASE
-from leaf_studies import REGISTERS, immediate_signed, keep_used, translate_run
+from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, keep_used, translate_run
 
 
 HEADER = """#ifndef MHX_CALL_LEAF_H
@@ -155,6 +155,128 @@ def translate_context(decoded, address):
     return tuple(statements)
 
 
+def constant_branch(word):
+    opcode, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
+    if opcode in (4, 5, 20, 21) and rs == rt:
+        return opcode in (4, 20)
+    if rs == 0 and opcode in (6, 7, 22, 23):
+        return opcode in (6, 22)
+    if rs == 0 and opcode == 1 and rt in (0, 1, 2, 3):
+        return bool(rt & 1)
+    return None
+
+
+def translate_conditional_context(decoded, address):
+    words, frame, saves, restores, restore_start, calls = decoded
+    branches = [pc for pc in range(1, restore_start) if is_branch(words[pc])]
+    if not 1 <= len(branches) <= 4 or max(saves) >= branches[0]:
+        return None
+    slots = {slot for _, slot in restores}
+    controls = sorted((*saves, *calls, *branches, restore_start))
+    delay_slots = {pc + 1 for pc in (*calls, *branches)}
+    for pc in branches:
+        target = pc + 1 + immediate_signed(words[pc] & 65535)
+        if not pc + 1 < target <= restore_start or target in delay_slots:
+            return None
+    if set(controls).intersection(delay_slots):
+        return None
+    for pc, word in enumerate(words[1:restore_start], 1):
+        opcode, base = word >> 26, word >> 21 & 31
+        if pc not in saves and base == 29 and opcode in (32, 33, 35, 36, 37, 40, 41, 43):
+            offset = immediate_signed(word & 65535)
+            width = 4 if opcode in (35, 43) else 2 if opcode in (33, 37, 41) else 1
+            if offset < 0 or offset + width > frame or any(
+                offset < slot + 4 and slot < offset + width for slot in slots
+            ):
+                return None
+
+    saved = {reg: f"in->saved[{reg - 16}]" for reg, _ in restores if reg != 31}
+    incoming = {reg: value.replace("in->", "in->base.registers.") for reg, value in REGISTERS.items()}
+    incoming.update(saved)
+    incoming.update({29: "sp", 31: "in->base.ra"})
+
+    def path(start, values, pending_slot=None):
+        statements = []
+        declarations = []
+
+        def append(instructions):
+            run = translate_run(instructions, values, saved)
+            if not run:
+                return False
+            offset = len(statements)
+            statements.extend(run[0])
+            declarations.extend((offset + position, var) for position, var in run[1])
+            return True
+
+        if pending_slot is not None and not append([(pending_slot + 1, words[pending_slot])]):
+            return None
+        for pc in controls:
+            if pc < start:
+                continue
+            if not append(enumerate(words[start:pc], start + 1)):
+                return None
+            if pc == restore_start:
+                statements.extend(f"(void)memory->read(memory->context, sp + {slot}u, 4u);"
+                                  for _, slot in restores)
+                statements.append(f"return {values[2]};")
+                break
+            if pc in saves:
+                reg, slot = saves[pc]
+                if values[reg] != incoming[reg]:
+                    return None
+                statements.append(f"memory->write(memory->context, sp + {slot}u, 4u, {values[reg]});")
+                start = pc + 1
+                continue
+            if pc in calls:
+                link = f"0x{address + 4 * (pc + 2):08x}u"
+                values[31] = link
+                if not append([(pc + 2, words[pc + 1])]) or any(r not in values for r in range(4, 8)):
+                    return None
+                args = ", ".join(values[r] for r in range(4, 8))
+                statements.extend([
+                    f"const uint32_t arguments_{pc}[4] = {{ {args} }};",
+                    f"mhx_call_registers returned_{pc};",
+                    f"environment->call(memory->context, 0x{relocated_target(words[pc]):08x}u, "
+                    f"{link}, sp, arguments_{pc}, &returned_{pc});",
+                ])
+                del values[31]
+                values.update({reg: f"returned_{pc}.{name}" for reg, name in VOLATILE.items()})
+                start = pc + 2
+                continue
+            decoded_branch = branch_condition(words[pc], values)
+            if not decoded_branch:
+                return None
+            condition, displacement, likely = decoded_branch
+            target = pc + 1 + displacement
+            fixed = constant_branch(words[pc])
+            if fixed is not None:
+                if (fixed or not likely) and not append([(pc + 2, words[pc + 1])]):
+                    return None
+                start = target if fixed else pc + 2
+                continue
+            decision = f"take_branch_{pc}"
+            statements.append(f"int {decision} = {condition};")
+            if not likely and not append([(pc + 2, words[pc + 1])]):
+                return None
+            taken = path(target, values.copy(), pc + 1 if likely else None)
+            fallen = path(pc + 2, values.copy())
+            if not taken or not fallen:
+                return None
+            statements.extend([f"if ({decision}) {{", *("    " + line for line in taken), "}", *fallen])
+            break
+        keep_used(statements, declarations)
+        return statements
+
+    body = path(1, incoming.copy())
+    if not body:
+        return None
+    return (
+        "const mhx_memory *memory = &environment->memory;",
+        f"uint32_t sp = in->base.sp - {frame}u;",
+        *body,
+    )
+
+
 def decode_frame(body):
     words = tuple(word for word, in struct.iter_unpack("<I", body))
     if not 7 <= len(words) <= 48 or words[-2] != 0x03E00008:
@@ -286,7 +408,8 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
             statements = reconstruct_call(current_classic, address) if current_classic else None
             expanded = statements is None
             if expanded and current_context:
-                statements = translate_context(current_context, address)
+                statements = (translate_context(current_context, address)
+                              or translate_conditional_context(current_context, address))
             if statements:
                 metadata = [{"word": call, "type": 4, "target": f"{target:08x}",
                              **({"psp_import_stub": True} if target in imports else {})}
