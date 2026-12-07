@@ -10,7 +10,7 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from call_studies import HEADER as CALL_HEADER, call_candidates, call_source
+from call_studies import CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
 from leaf_studies import (
     HEADER, candidate_source, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
@@ -155,7 +155,7 @@ def main():
     wrappers = sorted(
         call_candidates(hunter_elf, hunter, completed | {row[0] for row in remaining}
                         | {row[0] for row in additional}),
-        key=lambda row: (-len(row[1]), row[0]),
+        key=lambda row: (row[4], len(row[3]), -len(row[1]), row[0]),
     )
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
@@ -214,9 +214,9 @@ def main():
     if new_count > len(additional):
         new_sources = []
         source = f"src/mhx/call-batch-{number:03}.c"
-        for address, body, statements, metadata in wrappers[:new_count - len(additional)]:
+        for address, body, statements, metadata, context in wrappers[:new_count - len(additional)]:
             symbol = f"mhx_{address}"
-            new_sources.append((symbol, statements))
+            new_sources.append((symbol, statements, context))
             functions.append({
                 "hunter_x_address": address,
                 "kind": "new",
@@ -224,10 +224,13 @@ def main():
                 "source": source,
                 "body_bytes": len(body),
                 "psp_body_sha256": digest(body),
-                "direct_call": metadata,
+                **({"direct_call": metadata[0]} if len(metadata) == 1 else {"direct_calls": metadata}),
+                **({"call_register_context": True} if context else {}),
             })
         generated.update({"src/mhx/leaf.h": HEADER.encode(), "src/mhx/call_leaf.h": CALL_HEADER.encode(),
                           source: call_source(new_sources)})
+        if any(context for _, _, context in new_sources):
+            generated["src/mhx/call_context.h"] = CONTEXT_HEADER.encode()
     for path, contents in generated.items():
         target = ROOT / path
         target.parent.mkdir(parents=True, exist_ok=True)

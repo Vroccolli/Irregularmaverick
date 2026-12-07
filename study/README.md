@@ -25,12 +25,14 @@ game. Download the HTML and open it locally to inspect and filter the map.
   branch-likely slots run only when the branch is taken. Branch fixtures
   vary inputs and memory independently. The batch gate requires every
   condition to take both directions in at least one original-vs-C comparison.
-- **Direct-call routines.** The checker verifies the caller's single JAL
-  relocation and original target. The fixtures compare ordered memory
+- **Direct-call routines.** The checker verifies each JAL relocation and
+  original target. The fixtures compare ordered memory
   accesses, the call target and link, the adjusted stack pointer, four
   argument registers, and the return value. The original-word runner also
-  checks the restored stack pointer and return address. The callee itself
-  is a mock with scripted return values and an observable memory write.
+  checks the restored stack pointer, return address, and saved integer
+  registers. In routines with chained calls, the mock supplies volatile
+  integer register values, so later argument setup can depend on them.
+  Mock calls also perform an observable memory write.
 - **Integration.** After a full batch is present, the checker compares original
   bodies and source pins, links the current and prior batches with strict
   compiler warnings and unresolved symbols treated as errors, and resolves
@@ -67,7 +69,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 7 --output-dir ./local/build --cc $gcc --record
+    --through 13 --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

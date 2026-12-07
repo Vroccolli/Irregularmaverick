@@ -177,7 +177,7 @@ def immediate_expression(word, values):
     return None
 
 
-def translate_run(words, values):
+def translate_run(words, values, saved=()):
     statements = []
     declarations = []
     called_memory = stored = False
@@ -200,7 +200,7 @@ def translate_run(words, values):
         if not decoded:
             return None
         dest, expression = decoded
-        if dest not in (0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25):
+        if dest not in (0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25) and dest not in saved:
             return None
         called_memory |= opcode in LOADS
         if dest == 0:

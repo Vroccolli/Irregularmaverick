@@ -12,7 +12,7 @@ from compare_builds import BASE, psp_text
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
 
 
-def original_at(elf, address, size, call=None):
+def original_at(elf, address, size, calls=None):
     _, text_start, text, relocations, _ = elf
     virtual = int(address, 16) - BASE
     offset = virtual - text_start
@@ -21,17 +21,20 @@ def original_at(elf, address, size, call=None):
         raise ValueError(f"{address} is outside aligned executable text")
     original = text[offset:offset + size]
     moves = [(at - virtual, kind) for at, kind in relocations if virtual <= at < virtual + size and kind & 255]
-    if call is None:
+    if calls is None:
         if moves:
             raise ValueError(f"{address} has a relocation")
     else:
-        word = call["word"]
-        if call["type"] != 4 or not 0 <= word < size // 4 - 1 or moves != [(word * 4, 4)]:
-            raise ValueError(f"{address} does not have the recorded single JAL relocation")
-        opcode, = struct.unpack_from("<I", original, word * 4)
-        target = BASE + (opcode << 2 & 0x0FFFFFFF)
-        if opcode >> 26 != 3 or target != int(call["target"], 16):
-            raise ValueError(f"{address} does not call the recorded target")
+        if not calls or moves != [(call["word"] * 4, 4) for call in calls]:
+            raise ValueError(f"{address} does not have the recorded JAL relocations")
+        for call in calls:
+            word = call["word"]
+            if call["type"] != 4 or not 0 <= word < size // 4 - 1:
+                raise ValueError(f"{address} has invalid call evidence")
+            opcode, = struct.unpack_from("<I", original, word * 4)
+            target = BASE + (opcode << 2 & 0x0FFFFFFF)
+            if opcode >> 26 != 3 or target != int(call["target"], 16):
+                raise ValueError(f"{address} does not call the recorded target")
     return original
 
 
@@ -58,9 +61,9 @@ def check_integrated_batches(args, hunter, powered, batches):
             entry = index[address]
             if entry["psp_import_stub"] != "false" or int(entry["body_bytes"]) != size:
                 raise ValueError(f"{address} does not match the main-game index")
-            call = row.get("direct_call")
-            original = original_at(hunter, address, size, call)
-            if digest(original) != row["psp_body_sha256"] or (call is None and not address_independent(original)):
+            calls = [row["direct_call"]] if "direct_call" in row else row.get("direct_calls")
+            original = original_at(hunter, address, size, calls)
+            if digest(original) != row["psp_body_sha256"] or (calls is None and not address_independent(original)):
                 raise ValueError(f"Original body or control flow mismatch at {address}")
             if row["kind"] == "powered-up":
                 prior = original_at(powered, row["powered_up_address"], size)
@@ -70,10 +73,10 @@ def check_integrated_batches(args, hunter, powered, batches):
                 raise ValueError(f"Missing source pin at {address}")
             functions[address] = row
             originals[row["symbol"]] = original
-            if call is not None:
+            if calls is not None:
                 if row["kind"] != "new":
                     raise ValueError(f"Direct-call evidence is only supported for new C at {address}")
-                direct_calls[row["symbol"]] = (int(address, 16), original, call)
+                direct_calls[row["symbol"]] = (int(address, 16), original, calls, row.get("call_register_context", False))
             source_paths.add(row["source"])
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -185,10 +188,11 @@ def original_leaf(body, inputs, read, write, decisions):
     raise ValueError("Original leaf exited without an owned return")
 
 
-def original_fixed_frame(address, body, inputs, sp, ra, read, write, call):
+def original_fixed_frame(address, body, inputs, sp, ra, saved, read, write, call):
     instructions = [word for word, in struct.iter_unpack("<I", body)]
     registers = [0] * 32
     registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
+    registers[16:24] = saved
     pc = 0
     calls = 0
     while pc < len(instructions):
@@ -196,8 +200,8 @@ def original_fixed_frame(address, body, inputs, sp, ra, read, write, call):
         if instruction == 0x03E00008:
             target = registers[31]
             execute_integer(instructions[pc + 1], registers, read, write)
-            if target != ra or registers[29] != sp or calls != 1:
-                raise ValueError(f"{address:08x} did not restore the incoming return address and stack")
+            if target != ra or registers[29] != sp or tuple(registers[16:24]) != saved or not calls:
+                raise ValueError(f"{address:08x} did not restore the incoming call frame")
             return registers[2]
         if instruction >> 26 == 3:
             registers[31] = address + pc * 4 + 8
@@ -205,9 +209,14 @@ def original_fixed_frame(address, body, inputs, sp, ra, read, write, call):
             execute_integer(instructions[pc + 1], registers, read, write)
             result = call(target, registers[31], registers[29], registers[4:8])
             # The host hook returns v0. Other caller-saved registers are outside this contract.
-            for volatile in (1, 3, *range(4, 16), 24, 25):
-                registers[volatile] = 0xBAD01000 + volatile
-            registers[2] = result
+            registers[31] = 0xBAD0101F
+            if isinstance(result, dict):
+                for volatile, value in result.items():
+                    registers[volatile] = value
+            else:
+                for volatile in (1, 3, *range(4, 16), 24, 25):
+                    registers[volatile] = 0xBAD01000 + volatile
+                registers[2] = result
             calls += 1
             pc += 2
         else:
@@ -229,6 +238,20 @@ def check_direct_calls(library, direct_calls):
     class Inputs(ctypes.Structure):
         _fields_ = [(name, ctypes.c_uint32) for name in ("v0", "a0", "a1", "a2", "a3", "sp", "ra")]
 
+    volatile = tuple(range(1, 16)) + (24, 25)
+    returned_regs = ctypes.c_uint32 * len(volatile)
+    context_callback = ctypes.CFUNCTYPE(
+        None, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(returned_regs),
+    )
+    saved_regs = ctypes.c_uint32 * 8
+
+    class ContextEnvironment(ctypes.Structure):
+        _fields_ = [("memory", Memory), ("call", context_callback)]
+
+    class ContextInputs(ctypes.Structure):
+        _fields_ = [("base", Inputs), ("saved", saved_regs)]
+
     fixtures = (
         ((0x11223344, 0x1800, 0x3700, 0x5000, 0x35), 0x00210000, 0x08402588, 0),
         ((0x00FFFFFF, 0xFFFFFF00, 0x8, 0x1110, 0xFFFF), 0xFFF10000, 0x08918888, MASK32),
@@ -237,13 +260,17 @@ def check_direct_calls(library, direct_calls):
         ((0xFFFFFFFF, 0x4800, 0xF0400080, 0x208, 0x225), 0x0020F800, 0x08540204, 47),
     )
     comparisons = 0
-    for symbol, (address, body, evidence) in direct_calls.items():
+    for symbol, (address, body, evidence, context) in direct_calls.items():
         function = getattr(library, symbol)
-        function.argtypes = [ctypes.POINTER(Environment), ctypes.POINTER(Inputs)]
+        environment_type, inputs_type = (ContextEnvironment, ContextInputs) if context else (Environment, Inputs)
+        function.argtypes = [ctypes.POINTER(environment_type), ctypes.POINTER(inputs_type)]
         function.restype = ctypes.c_uint32
         for inputs, sp, ra, result in fixtures:
+            saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in range(16, 24))
+
             def hooks(events):
                 memory = {}
+                ordinal = 0
 
                 def read(at, width):
                     events.append(("read", at, width))
@@ -256,27 +283,45 @@ def check_direct_calls(library, direct_calls):
                         memory[(at + index) & MASK32] = byte
 
                 def call(target, link, stack, arguments):
+                    nonlocal ordinal
                     events.append(("call", target, link, stack, tuple(arguments)))
                     # The bounded mock performs one visible write outside the caller's frame.
-                    write(0x41000000 + (target & 0xFFFF), 4, result)
-                    return result
+                    value = (result + ordinal * 0x01000001) & MASK32
+                    ordinal += 1
+                    write(0x41000000 + (target & 0xFFFF), 4, value)
+                    if context:
+                        outputs = {reg: (value ^ (reg * 0x7F030B01) ^ arguments[reg % 4]) & MASK32
+                                   for reg in volatile}
+                        outputs[2] = value
+                        return outputs
+                    return value
 
                 return read, write, call
 
             expected_events = []
-            expected = original_fixed_frame(address, body, inputs, sp, ra, *hooks(expected_events))
+            expected = original_fixed_frame(address, body, inputs, sp, ra, saved, *hooks(expected_events))
             call_events = [event for event in expected_events if event[0] == "call"]
-            if (len(call_events) != 1 or call_events[0][1] != int(evidence["target"], 16)
-                    or call_events[0][2] != address + 4 * (evidence["word"] + 2)):
+            expected_sites = [(int(site["target"], 16), address + 4 * (site["word"] + 2)) for site in evidence]
+            if [event[1:3] for event in call_events] != expected_sites:
                 raise ValueError(f"Original call event does not match the recorded target/link for {symbol}")
             actual_events = []
             read, write, call = hooks(actual_events)
-            environment = Environment(
-                Memory(None, READ(lambda _, at, width: read(at, width)),
-                       WRITE(lambda _, at, width, value: write(at, width, value))),
-                callback(lambda _, target, link, stack, args: call(target, link, stack, args[:4])),
-            )
-            returned = function(ctypes.byref(environment), ctypes.byref(Inputs(*inputs, sp, ra)))
+            memory = Memory(None, READ(lambda _, at, width: read(at, width)),
+                            WRITE(lambda _, at, width, value: write(at, width, value)))
+            state = Inputs(*inputs, sp, ra)
+            if context:
+                def invoke(_, target, link, stack, args, output):
+                    actual = call(target, link, stack, args[:4])
+                    for i, reg in enumerate(volatile):
+                        output.contents[i] = actual[reg]
+
+                environment = ContextEnvironment(memory, context_callback(invoke))
+                state = ContextInputs(state, saved_regs(*saved))
+            else:
+                environment = Environment(
+                    memory, callback(lambda _, target, link, stack, args: call(target, link, stack, args[:4])),
+                )
+            returned = function(ctypes.byref(environment), ctypes.byref(state))
             if returned != expected or actual_events != expected_events:
                 raise ValueError(f"Direct-call behavior diverged for {symbol}, inputs {inputs}")
             comparisons += 1
