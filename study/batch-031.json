@@ -1,0 +1,1587 @@
+{
+  "batch": 31,
+  "powered_rock_commit": "a171352ed5e84b07a9eecfa499f4e0afeea231a2",
+  "hunter_x_elf_sha256": "b09b44b822b3159a3cfbe320e9556428f1e525b16497f6e7767b34e84134868a",
+  "powered_up_elf_sha256": "fa6fcb100ca8f626d76963402d8a30865c2387138a5e0d9eef5baf36b5ce2a2f",
+  "files_sha256": {
+    "src/mhx/leaf.h": "54733e0b9cd3a8bc5f65376b5ebe11af6d964835c3b1298eceb732742263cbbc",
+    "src/mhx/call_leaf.h": "cb692733a2947d6c92809510f349395f52941a87f4a6360c930b01e3a342840f",
+    "src/mhx/call-batch-031.c": "0978d8c300e8df49f34da8558e79e42383fc7f2a34b4fbc947d4482bd06f310a",
+    "src/mhx/call_context.h": "c8d2805d63d0ae8ae8eb2c23438cc064e86ed9d5f60a279247940c4799e35a47"
+  },
+  "functions": [
+    {
+      "hunter_x_address": "08997c7c",
+      "kind": "new",
+      "symbol": "mhx_08997c7c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "be4eed5b36f449c296727c4fc3a428392f0c660d374f667e08eaf292cf0a0f1c",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbd20"
+        }
+      ],
+      "projected_body_sha256": "363b815a83d63a446dacada61527880fbebc2dcdda2bf5303403ee13875dced9"
+    },
+    {
+      "hunter_x_address": "08997d44",
+      "kind": "new",
+      "symbol": "mhx_08997d44",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "1ad7a400f3c4eb8e085e64af4a8fd79f3462c65952594dd49caaf60f66e46512",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbd40"
+        }
+      ],
+      "projected_body_sha256": "5ed6098f717daf4d85e67da882b94a60ed2330a416eccd1ddd486816ca0ae1d2"
+    },
+    {
+      "hunter_x_address": "08997e0c",
+      "kind": "new",
+      "symbol": "mhx_08997e0c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "083c43cfc39f56319b2e2a7b86182c6c6ad46edc42db5837ff93aa56e70b31cc",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbd60"
+        }
+      ],
+      "projected_body_sha256": "2a52212c29be634b271b70aa3ac3bd7071fbc650561ed3b72777c0f5b9928101"
+    },
+    {
+      "hunter_x_address": "08997ed4",
+      "kind": "new",
+      "symbol": "mhx_08997ed4",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "b7dffd1e092116522d047c915dbf6d23133c64a138e348c2019637031a48ccbd",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbd80"
+        }
+      ],
+      "projected_body_sha256": "0bd99470709ee8adf4d12a09dc8c854038723280216e4182d50a489f97c9e72d"
+    },
+    {
+      "hunter_x_address": "08997f9c",
+      "kind": "new",
+      "symbol": "mhx_08997f9c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "f87e870236fed5e48fa415a84438a4bdb3f82b68463dd1463cc0202a9a930928",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbda0"
+        }
+      ],
+      "projected_body_sha256": "ecc511821e4f95d1c667dd2c9205f517d71c29f7808687aca6dcefba593a63db"
+    },
+    {
+      "hunter_x_address": "08998064",
+      "kind": "new",
+      "symbol": "mhx_08998064",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "540779ca3f078e57834f5d095ca3801a63822b8a3c09d1b5783a0ec7735c5627",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbdc0"
+        }
+      ],
+      "projected_body_sha256": "273e661436f3aacd5ef87e670291fe36685daf7c88d48f39b768395a243bf2e0"
+    },
+    {
+      "hunter_x_address": "0899812c",
+      "kind": "new",
+      "symbol": "mhx_0899812c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "5a2b434963c9262482eb96e4d61d2c290e522f0861af40c1a56416213e4221d9",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbde0"
+        }
+      ],
+      "projected_body_sha256": "77f4832a3298fdd9d0d483fb3e1fed50a49eb97e733133bb1c4fe36ac09cee28"
+    },
+    {
+      "hunter_x_address": "089981f4",
+      "kind": "new",
+      "symbol": "mhx_089981f4",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "fa3aca684d524adeff5ea4d9199cb946c73ceb315a4217ec91155203313d32d1",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbe00"
+        }
+      ],
+      "projected_body_sha256": "17a22bba993cd9b62eb3214d590d2e42ee1bbc55aebcc80108325235305d21bb"
+    },
+    {
+      "hunter_x_address": "089982bc",
+      "kind": "new",
+      "symbol": "mhx_089982bc",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "d93932464fc63c501427ec530b0b15cd2e287a63227cf07379d97afca91c401d",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbe20"
+        }
+      ],
+      "projected_body_sha256": "7116051d09efbeb9517cd99836fb52299a4dae61faea600460c5ed24865cf1fa"
+    },
+    {
+      "hunter_x_address": "08998384",
+      "kind": "new",
+      "symbol": "mhx_08998384",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "37b545114832482ed084467d311db92fc2f00e64c7b4518dc5bb56aae3314634",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbe40"
+        }
+      ],
+      "projected_body_sha256": "89c9150b0b718fc2373ea20a634c6a994859ed151af255b9baa2c7ac821f56dd"
+    },
+    {
+      "hunter_x_address": "0899844c",
+      "kind": "new",
+      "symbol": "mhx_0899844c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "51af858226ecf710e52d0631bb89a17f6c001f7d8ff181ebc2d2b7ad3c5467b8",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbe60"
+        }
+      ],
+      "projected_body_sha256": "e4031e4fb2519a792bf960e4c15f2c6a88db1ef66710570e767f10935caf1611"
+    },
+    {
+      "hunter_x_address": "08998514",
+      "kind": "new",
+      "symbol": "mhx_08998514",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 108,
+      "psp_body_sha256": "0c8e19e749eec10e3f6f166c1ea96e5d5fd0737c6f0f72c995ff926fcb4c1b83",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "0880bde8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "0880cd58"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb270"
+        },
+        {
+          "hi_word": 16,
+          "lo_word": 18,
+          "target_segment": 0,
+          "address": "089cbe80"
+        }
+      ],
+      "projected_body_sha256": "ef74dbdd926ca62de145a98cac7e5882670985a4c303fdc28ee009b0a8c3eebd"
+    },
+    {
+      "hunter_x_address": "0883896c",
+      "kind": "new",
+      "symbol": "mhx_0883896c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "6df96c70a64b93c158339a8524290d827b83bdfb2644f39868603581eff12ca3",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "088052c8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "088074ac"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb400"
+        }
+      ],
+      "projected_body_sha256": "9531c0db875746c8c0d758717bbd5217c954588773e76c06fe40fa97a3b7ca76"
+    },
+    {
+      "hunter_x_address": "0883ac08",
+      "kind": "new",
+      "symbol": "mhx_0883ac08",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2ab6d0a6a82f773980079629a90b819255f2adf36e28b799df494cd0cc46d00d",
+      "direct_calls": [
+        {
+          "word": 5,
+          "type": 4,
+          "target": "088052c8"
+        },
+        {
+          "word": 10,
+          "type": 4,
+          "target": "088074ac"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 12,
+          "lo_word": 13,
+          "target_segment": 0,
+          "address": "089cb4a0"
+        }
+      ],
+      "projected_body_sha256": "6802aba6394c04d850dbfacb29d35ae6f583006e502e2654b190cb1aeebde562"
+    },
+    {
+      "hunter_x_address": "08993a18",
+      "kind": "new",
+      "symbol": "mhx_08993a18",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "53cbdd09e2aa6c1e27c5f7950fa157e476859ad47158843af8e96359cbe52bc7",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880537c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb188"
+        }
+      ],
+      "projected_body_sha256": "f49effec8f69fdbde2acca9e15bb399bdd99e075be8173db92110124d43d1b43"
+    },
+    {
+      "hunter_x_address": "08993a74",
+      "kind": "new",
+      "symbol": "mhx_08993a74",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2407f483a96896af7c4112494ca75343286a6cbf5a55cb2c78287ff83e6b4f8e",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "088056ec"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "48f4e72f222f06d338b99c585a373d95e731ac99bbb5362c59cee48a67a5e7b9"
+    },
+    {
+      "hunter_x_address": "08993b3c",
+      "kind": "new",
+      "symbol": "mhx_08993b3c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "51100942d26a95d4d8dee71996d93c0b1c63f503a48be990615a38b2596f8634",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "0880aa14"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "08922ed4"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb1f0"
+        }
+      ],
+      "projected_body_sha256": "8e7840bb957bd193440ddb3ab78b836f66500b314cebc9866c1166166acdb17a"
+    },
+    {
+      "hunter_x_address": "08993b98",
+      "kind": "new",
+      "symbol": "mhx_08993b98",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08993bf4",
+      "kind": "new",
+      "symbol": "mhx_08993bf4",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "eeae2ff92a4251c51205d5f8965926aeda3be09926e366611190b8b38a514f30",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "08922ed4"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "b865b81b9a5da513e3e3766e4725040e6bbc2ecaf37155fe0a3d03321f98fd2e"
+    },
+    {
+      "hunter_x_address": "0899476c",
+      "kind": "new",
+      "symbol": "mhx_0899476c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "ec8cf70ca38f9b2fa9754244eea99f23fe575317fc9d42bcba125076e2ca68ee",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "088042fc"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "08804cfc"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb168"
+        }
+      ],
+      "projected_body_sha256": "a0bec56fac77aa6a095a1c5c5777974ee18720d2fc8a706606fd0001f462b140"
+    },
+    {
+      "hunter_x_address": "089947c8",
+      "kind": "new",
+      "symbol": "mhx_089947c8",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "53cbdd09e2aa6c1e27c5f7950fa157e476859ad47158843af8e96359cbe52bc7",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880537c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb188"
+        }
+      ],
+      "projected_body_sha256": "f49effec8f69fdbde2acca9e15bb399bdd99e075be8173db92110124d43d1b43"
+    },
+    {
+      "hunter_x_address": "08994824",
+      "kind": "new",
+      "symbol": "mhx_08994824",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "53cbdd09e2aa6c1e27c5f7950fa157e476859ad47158843af8e96359cbe52bc7",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880537c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb188"
+        }
+      ],
+      "projected_body_sha256": "f49effec8f69fdbde2acca9e15bb399bdd99e075be8173db92110124d43d1b43"
+    },
+    {
+      "hunter_x_address": "08994a20",
+      "kind": "new",
+      "symbol": "mhx_08994a20",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "eeae2ff92a4251c51205d5f8965926aeda3be09926e366611190b8b38a514f30",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "08922ed4"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "b865b81b9a5da513e3e3766e4725040e6bbc2ecaf37155fe0a3d03321f98fd2e"
+    },
+    {
+      "hunter_x_address": "08994a7c",
+      "kind": "new",
+      "symbol": "mhx_08994a7c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "53cbdd09e2aa6c1e27c5f7950fa157e476859ad47158843af8e96359cbe52bc7",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880537c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb188"
+        }
+      ],
+      "projected_body_sha256": "f49effec8f69fdbde2acca9e15bb399bdd99e075be8173db92110124d43d1b43"
+    },
+    {
+      "hunter_x_address": "08994ad8",
+      "kind": "new",
+      "symbol": "mhx_08994ad8",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "53cbdd09e2aa6c1e27c5f7950fa157e476859ad47158843af8e96359cbe52bc7",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880537c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb188"
+        }
+      ],
+      "projected_body_sha256": "f49effec8f69fdbde2acca9e15bb399bdd99e075be8173db92110124d43d1b43"
+    },
+    {
+      "hunter_x_address": "08994b3c",
+      "kind": "new",
+      "symbol": "mhx_08994b3c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "eeae2ff92a4251c51205d5f8965926aeda3be09926e366611190b8b38a514f30",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "08922ed4"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "b865b81b9a5da513e3e3766e4725040e6bbc2ecaf37155fe0a3d03321f98fd2e"
+    },
+    {
+      "hunter_x_address": "08994b98",
+      "kind": "new",
+      "symbol": "mhx_08994b98",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "53cbdd09e2aa6c1e27c5f7950fa157e476859ad47158843af8e96359cbe52bc7",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880537c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb188"
+        }
+      ],
+      "projected_body_sha256": "f49effec8f69fdbde2acca9e15bb399bdd99e075be8173db92110124d43d1b43"
+    },
+    {
+      "hunter_x_address": "08994bf4",
+      "kind": "new",
+      "symbol": "mhx_08994bf4",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "53cbdd09e2aa6c1e27c5f7950fa157e476859ad47158843af8e96359cbe52bc7",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880537c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb188"
+        }
+      ],
+      "projected_body_sha256": "f49effec8f69fdbde2acca9e15bb399bdd99e075be8173db92110124d43d1b43"
+    },
+    {
+      "hunter_x_address": "08994c50",
+      "kind": "new",
+      "symbol": "mhx_08994c50",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "eeae2ff92a4251c51205d5f8965926aeda3be09926e366611190b8b38a514f30",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "08922ed4"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "b865b81b9a5da513e3e3766e4725040e6bbc2ecaf37155fe0a3d03321f98fd2e"
+    },
+    {
+      "hunter_x_address": "08994ce4",
+      "kind": "new",
+      "symbol": "mhx_08994ce4",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08994dac",
+      "kind": "new",
+      "symbol": "mhx_08994dac",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08994e74",
+      "kind": "new",
+      "symbol": "mhx_08994e74",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08994f3c",
+      "kind": "new",
+      "symbol": "mhx_08994f3c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995004",
+      "kind": "new",
+      "symbol": "mhx_08995004",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "089950cc",
+      "kind": "new",
+      "symbol": "mhx_089950cc",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995194",
+      "kind": "new",
+      "symbol": "mhx_08995194",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "0899525c",
+      "kind": "new",
+      "symbol": "mhx_0899525c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995324",
+      "kind": "new",
+      "symbol": "mhx_08995324",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "089953ec",
+      "kind": "new",
+      "symbol": "mhx_089953ec",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "089954b4",
+      "kind": "new",
+      "symbol": "mhx_089954b4",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "0899557c",
+      "kind": "new",
+      "symbol": "mhx_0899557c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995644",
+      "kind": "new",
+      "symbol": "mhx_08995644",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "0899570c",
+      "kind": "new",
+      "symbol": "mhx_0899570c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "089957d4",
+      "kind": "new",
+      "symbol": "mhx_089957d4",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "0899589c",
+      "kind": "new",
+      "symbol": "mhx_0899589c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995964",
+      "kind": "new",
+      "symbol": "mhx_08995964",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995a2c",
+      "kind": "new",
+      "symbol": "mhx_08995a2c",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995af4",
+      "kind": "new",
+      "symbol": "mhx_08995af4",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995bbc",
+      "kind": "new",
+      "symbol": "mhx_08995bbc",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    },
+    {
+      "hunter_x_address": "08995c84",
+      "kind": "new",
+      "symbol": "mhx_08995c84",
+      "source": "src/mhx/call-batch-031.c",
+      "body_bytes": 92,
+      "psp_body_sha256": "2f6791978622d5f95ece0c54e452d99911538f1b4f9acb0ec1b64f7cb8df928a",
+      "direct_calls": [
+        {
+          "word": 11,
+          "type": 4,
+          "target": "08807550"
+        },
+        {
+          "word": 16,
+          "type": 4,
+          "target": "0880be9c"
+        }
+      ],
+      "call_register_context": true,
+      "data_relocations": [
+        {
+          "hi_word": 7,
+          "lo_word": 8,
+          "target_segment": 0,
+          "address": "089cb290"
+        }
+      ],
+      "projected_body_sha256": "0e4197ba4901cefddebfc97253fbe6fdba390f85724308247ad03a4130a0151a"
+    }
+  ],
+  "mapped_text_sha256": "a68f79b89a8976bf7bd7894a0f47579c7186fc3da18ff24352655f63c1a10afe"
+}
