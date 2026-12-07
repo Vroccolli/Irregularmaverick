@@ -1,0 +1,22 @@
+{
+  "through_batch": 9,
+  "functions_linked": 450,
+  "packet_behavior_cases": 6,
+  "leaf_behavior_cases": 2034,
+  "branch_directions_uncovered": {},
+  "branched_functions_compared": 56,
+  "direct_call_functions_compared": 144,
+  "direct_call_behavior_cases": 720,
+  "compiler": "gcc.exe (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r8) 13.2.0",
+  "batch_sha256": {
+    "batch-001.json": "4850141b881e1b1e15923120b93975221967a3e59b91f0c81cbe46cb745a4edc",
+    "batch-002.json": "8c3cf07d23571fceef91065dddca50fcf4ae11bcc45bd08af4ed4ab8972658d7",
+    "batch-003.json": "f0a1402ed43ea3df6075200267fef3da38ccd9f8039e0af9082e9f0e9d3a9b1b",
+    "batch-004.json": "d9e874fee5fa896dce6d1f9fda871651af9f05ed4989b9fc46e732453cd45421",
+    "batch-005.json": "63a88563e309761e701af62a28a2519fb6ac622d90a224bcd71a22f8bc1ab4fd",
+    "batch-006.json": "2659021cab7a61a053a4149cb2491bd4cdbe6b728d32bf3832f962a652f9f49d",
+    "batch-007.json": "5804ca933ebf934f4024cbfc9e5657ed7b02c50a73f0ab64d8a59494a5a01a7d",
+    "batch-008.json": "35c027a65c19bd24de38f0b73627f97927eccb1cb14ca0090f90b3d0caf6d563",
+    "batch-009.json": "1c3484d21a277b809a0060ef6f106db2ce5cb3b19e9280bca1039a22faea8f89"
+  }
+}
