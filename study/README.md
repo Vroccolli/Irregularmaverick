@@ -46,6 +46,12 @@ game. Download the HTML and open it locally to inspect and filter the map.
   For paths the initial fixtures miss, the checker varies nearby memory
   fields and mocked call results independently, and compares each additional
   fixture that reaches a new branch direction or call site.
+- **Scalar COP1 leaves.** The checker compares integer and floating-register
+  results, the floating comparison condition, and ordered memory effects.
+  Arithmetic fixtures use finite normal binary32 values and signed zero.
+  Exact midpoint checks enforce round-to-nearest-even, and the checker
+  exercises both outcomes of each admitted conditional branch. Arithmetic
+  exceptions, subnormal handling, and FPU status flags are outside this scope.
 - **Relocated addresses.** Some direct-call routines construct data addresses
   from HI16 and LO16 instructions, including one high operand shared by
   multiple low operands. The checker resolves each pair using
@@ -100,7 +106,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 44 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 45 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

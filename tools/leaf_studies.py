@@ -263,9 +263,10 @@ def branch_condition(word, values):
     return condition, immediate_signed(immediate), likely
 
 
-def translate_path(words, start, values, pending_slot=None):
+def translate_path(words, start, values, pending_slot=None, *, run_words=translate_run,
+                   match_branch=is_branch, select_branch=branch_condition, finish=None):
     control = next(
-        (i for i in range(start, len(words)) if words[i] == 0x03E00008 or is_branch(words[i])),
+        (i for i in range(start, len(words)) if words[i] == 0x03E00008 or match_branch(words[i])),
         len(words),
     )
     if control >= len(words) - 1:
@@ -273,22 +274,22 @@ def translate_path(words, start, values, pending_slot=None):
     prefix = [(i + 1, words[i]) for i in range(start, control)]
     if pending_slot is not None:
         prefix.insert(0, (pending_slot + 1, words[pending_slot]))
-    run = translate_run(prefix, values)
+    run = run_words(prefix, values)
     if not run:
         return None
     statements, declarations, _, _ = run
     word = words[control]
 
     if word == 0x03E00008:
-        delay = translate_run([(control + 2, words[control + 1])], values)
+        delay = run_words([(control + 2, words[control + 1])], values)
         if not delay:
             return None
         offset = len(statements)
         statements.extend(delay[0])
         declarations.extend((offset + position, var) for position, var in delay[1])
-        statements.append(f"return {values[2]};")
+        statements.extend(finish(values) if finish else (f"return {values[2]};",))
     else:
-        decoded = branch_condition(word, values)
+        decoded = select_branch(word, values)
         if not decoded:
             return None
         condition, displacement, likely = decoded
@@ -299,14 +300,15 @@ def translate_path(words, start, values, pending_slot=None):
         statements.append(f"int {name} = {condition};")
         # A normal delay slot always executes, using the pre-delay branch decision.
         if not likely:
-            delay = translate_run([(control + 2, words[control + 1])], values)
+            delay = run_words([(control + 2, words[control + 1])], values)
             if not delay:
                 return None
             offset = len(statements)
             statements.extend(delay[0])
             declarations.extend((offset + position, var) for position, var in delay[1])
-        taken = translate_path(words, target, values.copy(), control + 1 if likely else None)
-        fallthrough = translate_path(words, control + 2, values.copy())
+        options = dict(run_words=run_words, match_branch=match_branch, select_branch=select_branch, finish=finish)
+        taken = translate_path(words, target, values.copy(), control + 1 if likely else None, **options)
+        fallthrough = translate_path(words, control + 2, values.copy(), **options)
         if not taken or not fallthrough:
             return None
         statements.extend([

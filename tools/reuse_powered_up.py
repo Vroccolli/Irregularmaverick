@@ -12,6 +12,7 @@ from pathlib import Path
 
 from call_studies import CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
+from cop1_studies import HEADER as COP1_HEADER, cop1_source, reconstruct_cop1
 from leaf_studies import (
     HEADER, candidate_source, is_branch, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
@@ -136,6 +137,40 @@ def novel_candidates(hunter, excluded, mapped=None):
                 yield address, body, statements, priority, projected, relocations
 
 
+def cop1_candidates(hunter, excluded, mapped):
+    for body, rows in hunter.items():
+        if not 8 <= len(body) <= 192 or not address_independent(body):
+            continue
+        if not any(word >> 26 in (17, 49, 57) for word, in struct.iter_unpack("<I", body)):
+            continue
+        for entry, clean in rows:
+            address = f"{entry:08x}"
+            if address in excluded:
+                continue
+            projected, relocations = body, ()
+            if not clean:
+                projection = mapped.project(entry, body) if mapped else None
+                if projection is None:
+                    continue
+                projected, relocations = projection
+            statements = reconstruct_cop1(projected)
+            if statements:
+                yield address, body, statements, projected, relocations
+
+
+def covered_cop1_candidates(rows, count):
+    from check_c_batch import check_cop1
+
+    selected = []
+    for row in rows:
+        if len(selected) == count:
+            break
+        _, gaps = check_cop1(None, {row[0]: row[3]})
+        if not gaps:
+            selected.append(row)
+    return selected
+
+
 def covered_call_candidates(wrappers, count):
     # The original-word screen runs before a candidate enters the batch.
     # The integration check still needs the linked native implementation.
@@ -192,6 +227,8 @@ def main():
         novel_candidates(hunter, completed | {row[0] for row in remaining}, mapped),
         key=lambda row: (bool(row[5]), row[3], -len(row[1]), row[0]),
     )
+    excluded = completed | {row[0] for row in remaining} | {row[0] for row in additional}
+    cop1 = sorted(cop1_candidates(hunter, excluded, mapped), key=lambda row: (-len(row[1]), row[0]))
     with (ROOT / "index/main-functions.csv").open(newline="", encoding="utf-8") as file:
         imports = {int(row["address"], 16) for row in csv.DictReader(file) if row["psp_import_stub"] == "true"}
     wrappers = sorted(
@@ -201,13 +238,16 @@ def main():
     )
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
+    print(f"{len(cop1)} scalar COP1 leaf reconstructions available")
     print(f"{len(wrappers)} fixed-frame direct-call reconstructions available")
     if not args.apply:
         return
     new_count = max(0, BATCH_SIZE - len(remaining))
-    needed_wrappers = max(0, new_count - len(additional))
+    needed_cop1 = max(0, new_count - len(additional))
+    selected_cop1 = covered_cop1_candidates(cop1, needed_cop1) if needed_cop1 else []
+    needed_wrappers = max(0, new_count - len(additional) - len(selected_cop1))
     selected_wrappers = covered_call_candidates(wrappers, needed_wrappers) if needed_wrappers else []
-    if len(additional) + len(selected_wrappers) < new_count:
+    if len(additional) + len(selected_cop1) + len(selected_wrappers) < new_count:
         raise SystemExit("Fewer than 50 supported candidates remain for a future batch.")
 
     files = {}
@@ -257,7 +297,26 @@ def main():
                    if data_relocations else {}),
             })
         generated.update({"src/mhx/leaf.h": HEADER.encode(), source: candidate_source(new_sources)})
-    if new_count > len(additional):
+    if selected_cop1:
+        new_sources = []
+        source = f"src/mhx/cop1-batch-{number:03}.c"
+        for address, body, statements, projected, data_relocations in selected_cop1:
+            symbol = f"mhx_{address}"
+            new_sources.append((symbol, statements))
+            functions.append({
+                "hunter_x_address": address,
+                "kind": "new",
+                "symbol": symbol,
+                "source": source,
+                "body_bytes": len(body),
+                "psp_body_sha256": digest(body),
+                "scalar_cop1": True,
+                **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
+                   if data_relocations else {}),
+            })
+        generated.update({"src/mhx/leaf.h": HEADER.encode(), "src/mhx/cop1.h": COP1_HEADER.encode(),
+                          source: cop1_source(new_sources)})
+    if selected_wrappers:
         new_sources = []
         source = f"src/mhx/call-batch-{number:03}.c"
         for address, body, statements, metadata, context, projected, data_relocations in selected_wrappers:

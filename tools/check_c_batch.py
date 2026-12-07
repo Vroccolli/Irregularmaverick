@@ -4,8 +4,10 @@ import argparse
 import csv
 import ctypes
 import json
+import math
 import struct
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 from compare_builds import BASE, psp_text
@@ -50,6 +52,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
     source_paths = set()
     originals = {}
     direct_calls = {}
+    cop1 = {}
     data_pairs = 0
     for batch in batches:
         if (batch["hunter_x_elf_sha256"], batch["powered_up_elf_sha256"]) != PINNED_ELFS:
@@ -91,6 +94,10 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
                     raise ValueError(f"Mapped operand evidence differs at {address}")
                 data_pairs += len(observed)
             originals[row["symbol"]] = projected_body
+            if row.get("scalar_cop1"):
+                if calls is not None or row["kind"] != "new":
+                    raise ValueError(f"Only reconstructed COP1 leaves are supported at {address}")
+                cop1[row["symbol"]] = projected_body
             if calls is not None:
                 if row["kind"] != "new":
                     raise ValueError(f"Direct-call evidence is only supported for new C at {address}")
@@ -113,7 +120,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped):
     library = ctypes.CDLL(str(library_path))
     for row in functions.values():
         getattr(library, row["symbol"])
-    return library, originals, direct_calls, data_pairs, len(functions)
+    return library, originals, direct_calls, cop1, data_pairs, len(functions)
 
 
 WRITE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
@@ -171,7 +178,7 @@ def execute_integer(word, registers, read, write):
         registers[destination] = value & MASK32
 
 
-def branch_step(instructions, pc, registers, read, write, decisions):
+def branch_step(instructions, pc, registers, read, write, decisions, *, execute=execute_integer):
     word = instructions[pc]
     op = word >> 26
     rs, rt = (word >> 21) & 31, (word >> 16) & 31
@@ -191,7 +198,7 @@ def branch_step(instructions, pc, registers, read, write, decisions):
         return None
     decisions.add((pc, taken))
     if taken or not (op >= 20 or (op == 1 and rt in (2, 3))):
-        execute_integer(instructions[pc + 1], registers, read, write)
+        execute(instructions[pc + 1], registers, read, write)
     delta = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
     following = pc + (1 + delta if taken else 2)
     if not pc + 1 < following < len(instructions):
@@ -668,6 +675,237 @@ def check_literal_packets(library, originals):
     return cases
 
 
+class OutsideCop1Profile(ValueError):
+    """A fixture encountered a floating-point case outside the bounded model."""
+
+
+def decode_fp32(bits):
+    exponent, fraction = (bits >> 23) & 255, bits & 0x7FFFFF
+    if exponent == 255 or (not exponent and fraction):
+        raise OutsideCop1Profile("Expected finite normal binary32 or signed zero")
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+
+def encode_fp32(value):
+    if not math.isfinite(value):
+        raise OutsideCop1Profile("Nonfinite result")
+    try:
+        bits, = struct.unpack("<I", struct.pack("<f", value))
+    except OverflowError as error:
+        raise OutsideCop1Profile("Binary32 overflow") from error
+    if not decode_fp32(bits) and value:
+        raise OutsideCop1Profile("Binary32 underflow")
+    return bits
+
+
+def rounded_fp32(candidate, exact, *, square_root=False):
+    """Check that the candidate binary32 is nearest, with ties to even."""
+    bits = encode_fp32(candidate)
+    if not bits & 0x7FFFFFFF:
+        if exact:
+            raise OutsideCop1Profile("Binary32 underflow")
+        return bits
+    order = -1 if bits & 0x80000000 else 1
+    center = Fraction(decode_fp32(bits))
+
+    def adjacent(direction):
+        value, = struct.unpack("<f", struct.pack("<I", bits + order * direction))
+        if not math.isfinite(value):
+            raise OutsideCop1Profile("Rounding at the edge of finite binary32")
+        midpoint = (center + Fraction(value)) / 2
+        return midpoint ** 2 if square_root else midpoint
+
+    lower, upper = adjacent(-1), adjacent(1)
+    if not lower <= exact <= upper or (bits & 1 and exact in (lower, upper)):
+        raise ValueError("Binary32 result does not satisfy round-to-nearest-even")
+    return bits
+
+
+def execute_cop1(word, registers, floating, condition, read, write):
+    opcode = word >> 26
+    if opcode in (49, 57):
+        base, lane = word >> 21 & 31, word >> 16 & 31
+        offset = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
+        address = (registers[base] + offset) & MASK32
+        if opcode == 49:
+            floating[lane] = read(address, 4)
+        else:
+            write(address, 4, floating[lane])
+        return condition
+    if opcode != 17:
+        execute_integer(word, registers, read, write)
+        return condition
+
+    fmt, ft, fs, fd, op = word >> 21 & 31, word >> 16 & 31, word >> 11 & 31, word >> 6 & 31, word & 63
+    if fmt == 0:
+        if ft:
+            registers[ft] = floating[fs]
+        return condition
+    if fmt == 4:
+        floating[fs] = registers[ft]
+        return condition
+    if fmt == 20 and op == 32:
+        integer = int.from_bytes(floating[fs].to_bytes(4, "little"), "little", signed=True)
+        floating[fd] = rounded_fp32(float(integer), Fraction(integer))
+        return condition
+    if fmt != 16:
+        raise ValueError(f"Unknown COP1 instruction {word:08x}")
+    if op in (5, 6, 7):
+        if op == 5:
+            floating[fd] = floating[fs] & 0x7FFFFFFF
+        elif op == 6:
+            floating[fd] = floating[fs]
+        else:
+            floating[fd] = floating[fs] ^ 0x80000000
+        return condition
+
+    left = decode_fp32(floating[fs])
+    if op in (0, 1, 2, 3, 50, 60, 62):
+        right = decode_fp32(floating[ft])
+        if op == 50:
+            return int(left == right)
+        if op == 60:
+            return int(left < right)
+        if op == 62:
+            return int(left <= right)
+        if op == 0:
+            value = left + right
+            exact = Fraction(left) + Fraction(right)
+        elif op == 1:
+            value = left - right
+            exact = Fraction(left) - Fraction(right)
+        elif op == 2:
+            value = left * right
+            exact = Fraction(left) * Fraction(right)
+        else:
+            if not right:
+                raise OutsideCop1Profile("Division by zero")
+            value = left / right
+            exact = Fraction(left) / Fraction(right)
+        floating[fd] = rounded_fp32(value, exact)
+    elif op == 4:
+        if left < 0:
+            raise OutsideCop1Profile("Negative square root")
+        floating[fd] = rounded_fp32(math.sqrt(left), Fraction(left), square_root=True)
+    elif op == 13:
+        result = math.trunc(left)
+        if not -(1 << 31) <= result < (1 << 31):
+            raise OutsideCop1Profile("Integer conversion outside signed word range")
+        floating[fd] = result & MASK32
+    else:
+        raise ValueError(f"Unknown scalar COP1 operation {word:08x}")
+    return condition
+
+
+def original_cop1(body, incoming, fprs, condition, read, write, decisions):
+    instructions = [word for word, in struct.iter_unpack("<I", body)]
+    registers = [0] * 32
+    registers[2], registers[4:8] = incoming[0], incoming[1:]
+    floating = list(fprs)
+
+    def run(word, _registers, _read, _write):
+        nonlocal condition
+        condition = execute_cop1(word, registers, floating, condition, read, write)
+
+    pc = 0
+    while 0 <= pc < len(instructions):
+        word = instructions[pc]
+        if word == 0x03E00008:
+            run(instructions[pc + 1], registers, read, write)
+            return (registers[2], *registers[4:8]), tuple(floating), condition
+        if word >> 21 == 0x45000000 >> 21:
+            mode = word >> 16 & 31
+            if mode not in (0, 1, 2, 3):
+                raise ValueError(f"Unsupported COP1 branch {word:08x}")
+            taken = bool(condition) == bool(mode & 1)
+            decisions.add((pc, taken))
+            if taken or mode < 2:
+                run(instructions[pc + 1], registers, read, write)
+            delta = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
+            following = pc + (1 + delta if taken else 2)
+            if following <= pc + 1:
+                raise ValueError("Backward COP1 branch outside profile")
+            pc = following
+            continue
+        following = branch_step(instructions, pc, registers, read, write, decisions, execute=run)
+        if following is None:
+            run(word, registers, read, write)
+            pc += 1
+        else:
+            pc = following
+    raise ValueError("Original COP1 leaf did not return")
+
+
+def check_cop1(library, bodies):
+    class Memory(ctypes.Structure):
+        _fields_ = [("context", ctypes.c_void_p), ("read", READ), ("write", WRITE)]
+
+    class State(ctypes.Structure):
+        _fields_ = [("gpr", ctypes.c_uint32 * 5), ("fpr", ctypes.c_uint32 * 32),
+                    ("condition", ctypes.c_uint32)]
+
+    pool = tuple(map(encode_fp32, (0.0, -0.0, 1.0, -1.0, 0.25, -0.5, 1.5, 2.0, 3.0, 4.0, 16.0, 32.0)))
+    comparisons = 0
+    gaps = {}
+    for symbol, body in bodies.items():
+        words = [word for word, in struct.iter_unpack("<I", body)]
+        branches, seeds = branch_fixture_values(body)
+        branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
+        targets = required_branch_directions(body, branches)
+        if library is not None:
+            function = getattr(library, symbol)
+            function.argtypes = [ctypes.POINTER(Memory), ctypes.POINTER(State)]
+            function.restype = None
+        covered = set()
+        tested = 0
+        normal_inputs = [(0x16273849, 0x1800, i, 0x2100, 0x3800) for i in range(len(pool))]
+        candidates = [*normal_inputs, *(inputs for inputs, _, _ in seeds)] if branches else normal_inputs
+        for i, incoming in enumerate(candidates):
+            fprs = tuple(pool[(i + lane * (1 + (i // len(pool)) % 5)) % len(pool)] for lane in range(32))
+            condition = i & 1
+            initial = pool[(i // 3) % len(pool)]
+
+            def hooks(events):
+                memory = {}
+
+                def read(address, width):
+                    events.append(("read", address, width))
+                    return sum(memory.get((address + index) & MASK32,
+                                          (initial >> (8 * ((address + index) & 3))) & 255)
+                               << (8 * index) for index in range(width))
+
+                def write(address, width, value):
+                    events.append(("write", address, width, value))
+                    for index, byte in enumerate(value.to_bytes(width, "little")):
+                        memory[(address + index) & MASK32] = byte
+
+                return read, write
+
+            expected_events = []
+            decisions = set()
+            try:
+                expected = original_cop1(body, incoming, fprs, condition, *hooks(expected_events), decisions)
+            except OutsideCop1Profile:
+                continue
+            if library is not None:
+                actual_events = []
+                read, write = hooks(actual_events)
+                state = State((ctypes.c_uint32 * 5)(*incoming), (ctypes.c_uint32 * 32)(*fprs), condition)
+                memory = Memory(None, READ(lambda _, at, width: read(at, width)),
+                                WRITE(lambda _, at, width, value: write(at, width, value)))
+                function(ctypes.byref(memory), ctypes.byref(state))
+                if (tuple(state.gpr), tuple(state.fpr), state.condition) != expected or actual_events != expected_events:
+                    raise ValueError(f"COP1 behavior diverged for {symbol}, fixture {i}")
+            tested += 1
+            covered.update(decisions)
+            if tested >= 5 and targets <= covered:
+                break
+        if tested < 5 or targets - covered:
+            gaps[symbol] = {"cases": tested, "missing": sorted(targets - covered)}
+        comparisons += tested
+    return comparisons, gaps
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--through", required=True, type=int)
@@ -691,19 +929,23 @@ def main():
             raise ValueError(f"Batch identifier mismatch in {path}")
         batches.append(batch)
     mapped = MappedText(args.hunter_x, args.mapped_text, hunter) if args.mapped_text else None
-    library, originals, direct_calls, data_pairs, count = check_integrated_batches(
+    library, originals, direct_calls, cop1, data_pairs, count = check_integrated_batches(
         args, hunter, powered, batches, mapped,
     )
     cases = check_literal_packets(library, originals)
     leaf_cases, branch_results = check_new_leaves(
-        library, {symbol: body for symbol, body in originals.items() if symbol not in direct_calls},
+        library, {symbol: body for symbol, body in originals.items()
+                  if symbol not in direct_calls and symbol not in cop1},
     )
     call_cases, call_gaps = check_direct_calls(library, direct_calls)
+    fp_cases, fp_gaps = check_cop1(library, cop1)
     uncovered = {name: gaps for name, gaps in branch_results.items() if gaps}
     if uncovered:
         raise ValueError(f"Missing branch-direction comparisons: {uncovered}")
     if call_gaps:
         raise ValueError(f"Missing conditional call comparisons: {call_gaps}")
+    if fp_gaps:
+        raise ValueError(f"Missing COP1 comparisons: {fp_gaps}")
     if args.record:
         version = subprocess.check_output([args.cc, "--version"], text=True).splitlines()[0]
         result = {
@@ -717,6 +959,8 @@ def main():
             "direct_call_behavior_cases": call_cases,
             "conditional_direct_call_functions": sum(bool(branch_fixture_values(body)[0])
                                                      for _, body, _, _ in direct_calls.values()),
+            "cop1_functions_compared": len(cop1),
+            "cop1_behavior_cases": fp_cases,
             "data_relocation_pairs_verified": data_pairs,
             "compiler": version,
             "batch_sha256": {
@@ -731,7 +975,8 @@ def main():
     complete_branches = sum(not gaps for gaps in branch_results.values())
     print(f"PASS: {count} pinned C studies linked; {cases} packet and {leaf_cases} leaf behavior cases; "
           f"required directions checked for every branch in {complete_branches}/{len(branch_results)} functions; "
-          f"{call_cases} fixed-frame direct-call comparisons; {data_pairs} data relocation pairs")
+          f"{call_cases} fixed-frame direct-call comparisons; {fp_cases} COP1 comparisons; "
+          f"{data_pairs} data relocation pairs")
 
 
 if __name__ == "__main__":

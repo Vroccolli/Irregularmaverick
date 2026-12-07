@@ -8,7 +8,7 @@ from compare_builds import BASE, psp_text
 
 
 MAPPED_SHA256 = "a68f79b89a8976bf7bd7894a0f47579c7186fc3da18ff24352655f63c1a10afe"
-SIGNED_LOW_OPS = {9, 32, 33, 35, 36, 37, 40, 41, 43}
+SIGNED_LOW_OPS = {9, 32, 33, 35, 36, 37, 40, 41, 43, 49, 57}
 
 
 def load_segments(path):
