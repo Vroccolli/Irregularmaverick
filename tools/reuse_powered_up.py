@@ -7,6 +7,7 @@ import json
 import re
 import struct
 import subprocess
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -171,31 +172,56 @@ def covered_cop1_candidates(rows, count):
     return selected
 
 
-def covered_call_candidates(wrappers, count):
+def covered_call_candidates(wrappers, count, cache_path=None):
     # The original-word screen runs before a candidate enters the batch.
     # The integration check still needs the linked native implementation.
     from check_c_batch import check_cop1_calls, check_direct_calls
 
+    cache = {}
+    if cache_path is not None:
+        checker_files = ("check_c_batch.py", "call_control_flow.py")
+        version = digest(json.dumps([
+            sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
+        ]).encode())
+        try:
+            previous = json.loads(cache_path.read_bytes())
+            if previous.get("version") == version and isinstance(previous.get("results"), dict):
+                cache = previous["results"]
+        except (OSError, ValueError, AttributeError):
+            pass
+
     selected = []
     skipped = 0
+    dirty = False
     for candidate in wrappers:
         if len(selected) == count:
             break
         address, _, _, sites, context, projected, _, floating = candidate
         if (floating or any("target_register" in site for site in sites)
                 or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
-            try:
-                check = check_cop1_calls if floating else check_direct_calls
-                _, gaps = check(
-                    None, {f"mhx_{address}": (int(address, 16), projected, sites, context)},
-                )
-            except ValueError:
-                skipped += 1
-                continue
-            if gaps:
+            key = digest(json.dumps([address, sites, context, floating, digest(projected)],
+                                    sort_keys=True).encode())
+            eligible = cache.get(key)
+            if not isinstance(eligible, bool):
+                try:
+                    check = check_cop1_calls if floating else check_direct_calls
+                    _, gaps = check(
+                        None, {f"mhx_{address}": (int(address, 16), projected, sites, context)},
+                    )
+                    eligible = not gaps
+                except ValueError:
+                    eligible = False
+                cache[key] = eligible
+                dirty = True
+            if not eligible:
                 skipped += 1
                 continue
         selected.append(candidate)
+    if dirty and cache_path is not None:
+        try:
+            cache_path.write_text(json.dumps({"version": version, "results": cache}), encoding="utf-8")
+        except OSError:
+            pass
     if skipped:
         print(f"Deferred {skipped} candidates whose original call or branch paths need more fixtures")
     return selected
@@ -248,7 +274,8 @@ def main():
     needed_cop1 = max(0, new_count - len(additional))
     selected_cop1 = covered_cop1_candidates(cop1, needed_cop1) if needed_cop1 else []
     needed_wrappers = max(0, new_count - len(additional) - len(selected_cop1))
-    selected_wrappers = covered_call_candidates(wrappers, needed_wrappers) if needed_wrappers else []
+    coverage_cache = ROOT / "local" / "call-coverage-cache.json"
+    selected_wrappers = covered_call_candidates(wrappers, needed_wrappers, coverage_cache) if needed_wrappers else []
     if len(additional) + len(selected_cop1) + len(selected_wrappers) < new_count:
         raise SystemExit("Fewer than 50 supported candidates remain for a future batch.")
 

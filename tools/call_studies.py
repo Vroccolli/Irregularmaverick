@@ -2,7 +2,7 @@
 
 import struct
 
-from call_control_flow import forward_call_body
+from call_control_flow import control_flow_body
 
 from compare_builds import BASE
 from cop1_studies import (
@@ -445,6 +445,8 @@ def call_source(rows):
     else:
         header = "call_context.h" if any(context for _, _, context, _ in rows) else "call_leaf.h"
     lines = [f'#include "{header}"']
+    if any("abort();" in statement for _, statements, _, _ in rows for statement in statements):
+        lines.append("#include <stdlib.h>")
     for symbol, statements, context, floating in rows:
         if floating:
             environment, inputs = "mhx_cop1_call_environment", "mhx_cop1_call_inputs"
@@ -502,7 +504,7 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=()):
                     statements = translate_context(current_context, address)
                 statements = statements or translate_conditional_context(current_context, address, floating)
                 if not statements or len(statements) > 250:
-                    compact = forward_call_body(
+                    compact = control_flow_body(
                         current_context, address, floating, valid_stack_access=valid_stack_access,
                         is_indirect_call=is_indirect_call, constant_branch=constant_branch,
                         relocated_target=relocated_target, volatile=VOLATILE,

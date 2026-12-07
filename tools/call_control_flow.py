@@ -1,10 +1,14 @@
-"""Reconstruct fixed-frame PSP callers with shared forward branch targets."""
+"""Reconstruct fixed-frame PSP callers with shared branch targets."""
 
+from functools import cache
 from cop1_studies import FP_CONDITION, any_branch, select_branch, translate_cop1
 from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, translate_run
 
 
-def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
+LOOP_VISITS = 32
+
+
+def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
                       constant_branch, relocated_target, volatile):
     words, frame, saves, restores, restore_start, calls = decoded
     branch_match = any_branch if floating else is_branch
@@ -16,8 +20,8 @@ def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indi
         return None
     controls = set(saves) | set(calls) | branches.keys() | {restore_start}
     delays = {pc + 1 for pc in (*calls, *branches)}
-    if controls & delays or any(not pc + 1 < target <= restore_start or target in delays
-                                for pc, target in branches.items()):
+    if controls & delays or any(not max(saves) < target <= restore_start or target in delays
+                                for target in branches.values()):
         return None
     saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg != 31}
     slots = {slot for _, slot in restores}
@@ -50,29 +54,74 @@ def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indi
             "memcpy(fpr, in->floating.fpr, sizeof fpr);",
         ])
 
-    states = {1: initial}
     labels = set()
     modified = set()
 
-    def reach(at, available):
-        if at in states:
-            states[at].intersection_update(available)
-        else:
-            states[at] = available.copy()
-
-    def instruction(pc, available, out):
+    def operation(pc, available):
         values = {reg: names[reg] for reg in available}
         run = translate([(pc + 1, words[pc])], values, saved)
         if not run:
-            return False
+            return None
         emitted, declarations, _, _ = run
-        if declarations:
-            [(position, temporary)] = declarations
-            [reg] = [reg for reg, value in values.items() if value == temporary]
-            source = emitted[position].removeprefix(f"uint32_t {temporary} = ")
-            emitted[position] = f"{names[reg]} = {source}"
-            available.add(reg)
-            modified.add(reg)
+        if not declarations:
+            return emitted, set()
+        [(position, temporary)] = declarations
+        [reg] = [reg for reg, value in values.items() if value == temporary]
+        source = emitted[position].removeprefix(f"uint32_t {temporary} = ")
+        emitted[position] = f"{names[reg]} = {source}"
+        return emitted, {reg}
+
+    @cache
+    def writes(pc):
+        decoded_op = operation(pc, names)
+        return decoded_op[1] if decoded_op else set()
+
+    @cache
+    def branch_profile(pc):
+        info = branch_decode(words[pc], names)
+        return (constant_branch(words[pc]), info[2]) if info else (None, False)
+
+    def successors(pc, available):
+        if pc == restore_start:
+            return ()
+        if pc in calls:
+            return ((pc + 2, (available | writes(pc + 1) | volatile.keys()) - {31}),)
+        if pc in branches:
+            fixed, likely = branch_profile(pc)
+            after_slot = available | writes(pc + 1)
+            paths = []
+            if fixed is not False:
+                paths.append((branches[pc], after_slot))
+            if fixed is not True:
+                paths.append((pc + 2, available if likely else after_slot))
+            return paths
+        return ((pc + 1, available if pc in saves else available | writes(pc)),)
+
+    # Intersect predecessor states until back edges no longer remove definitions.
+    states = {1: initial}
+    pending = {1}
+    while pending:
+        pc = pending.pop()
+        for at, available in successors(pc, states[pc]):
+            merged = available if at not in states else states[at] & available
+            if states.get(at) != merged:
+                states[at] = merged
+                pending.add(at)
+
+    for pc, target in branches.items():
+        if pc in states and branch_profile(pc)[0] is not False:
+            labels.add(target)
+    loop_heads = {target for pc, target in branches.items()
+                  if pc in states and target <= pc and branch_profile(pc)[0] is not False}
+    statements.extend(f"uint32_t visits_{target} = 0u;" for target in sorted(loop_heads))
+
+    def instruction(pc, available, out):
+        decoded_op = operation(pc, available)
+        if decoded_op is None:
+            return False
+        emitted, written = decoded_op
+        available.update(written)
+        modified.update(written)
         out.extend(emitted)
         return True
 
@@ -82,6 +131,8 @@ def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indi
         available = states[pc].copy()
         if pc in labels:
             statements.append(f"block_{pc}: ;")
+        if pc in loop_heads:
+            statements.append(f"if (++visits_{pc} > {LOOP_VISITS}u) abort();")
         if pc == restore_start:
             if 2 not in available:
                 return None
@@ -98,7 +149,6 @@ def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indi
             if reg in modified:
                 return None
             statements.append(f"memory->write(memory->context, sp + {slot}u, 4u, {names[reg]});")
-            reach(pc + 1, available)
         elif pc in branches:
             target = branches[pc]
             decoded_branch = branch_decode(words[pc], {reg: names[reg] for reg in available})
@@ -109,7 +159,6 @@ def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indi
             if fixed is False:
                 if not likely and not instruction(pc + 1, available, statements):
                     return None
-                reach(pc + 2, available)
                 continue
             decision = f"take_branch_{pc}"
             if fixed is None:
@@ -122,13 +171,10 @@ def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indi
             if likely and fixed is None and not instruction(pc + 1, taken, taken_lines):
                 return None
             taken_lines.append(f"goto block_{target};")
-            reach(target, taken)
-            labels.add(target)
             if fixed:
                 statements.extend(taken_lines)
             else:
                 statements.extend([f"if ({decision}) {{", *("    " + line for line in taken_lines), "}"])
-                reach(pc + 2, available)
         elif pc in calls:
             word = words[pc]
             if is_indirect_call(word):
@@ -162,13 +208,9 @@ def forward_call_body(decoded, address, floating, *, valid_stack_access, is_indi
             else:
                 statements.append(callback + f"&returned_{pc});")
             statements.extend(f"gpr[{reg}] = returned_{pc}.{name};" for reg, name in volatile.items())
-            available.remove(31)
-            available.update(volatile)
-            reach(pc + 2, available)
         else:
             if not instruction(pc, available, statements):
                 return None
-            reach(pc + 1, available)
     if restore_start not in states:
         return None
     return tuple(statements)

@@ -50,6 +50,11 @@ game. Download the HTML and open it locally to inspect and filter the map.
   multiple paths share the same continuation. The translator checks that
   every modeled register read has a value on all incoming paths and emits
   each delay slot at the branch or call that controls it.
+- **Loops inside framed callers.** The checker interprets backward branches
+  from the original PSP words. It compares all repeated calls and memory
+  events in execution order and requires the recorded branch outcomes.
+  Fixtures can visit each loop header up to 32 times. The C aborts if it
+  exceeds that bound during a comparison.
 - **Register-indirect calls.** The checker verifies the original JALR
   instruction and its target register. The C captures the register before
   writing the link and running the delay slot. Each recorded site must
@@ -124,7 +129,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 78 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 80 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

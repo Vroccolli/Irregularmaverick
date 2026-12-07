@@ -8,8 +8,10 @@ import math
 import struct
 import subprocess
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 
+from call_control_flow import LOOP_VISITS
 from compare_builds import BASE, psp_text
 from mapped_text import MappedText
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
@@ -185,7 +187,8 @@ def execute_integer(word, registers, read, write):
         registers[destination] = value & MASK32
 
 
-def branch_step(instructions, pc, registers, read, write, decisions, *, execute=execute_integer):
+def branch_step(instructions, pc, registers, read, write, decisions, *, execute=execute_integer,
+                framed=False):
     word = instructions[pc]
     op = word >> 26
     rs, rt = (word >> 21) & 31, (word >> 16) & 31
@@ -208,8 +211,8 @@ def branch_step(instructions, pc, registers, read, write, decisions, *, execute=
         execute(instructions[pc + 1], registers, read, write)
     delta = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
     following = pc + (1 + delta if taken else 2)
-    if not pc + 1 < following < len(instructions):
-        raise ValueError("Original function produced a non-forward or out-of-range jump")
+    if not (0 <= following < len(instructions) and (framed or pc + 1 < following)):
+        raise ValueError("Original function produced a branch outside the supported targets")
     return following
 
 
@@ -237,8 +240,30 @@ class OutsideIndirectProfile(ValueError):
     """The fixture supplied a null or unaligned jump target."""
 
 
+class OutsideLoopProfile(ValueError):
+    """The fixture exceeded the bounded visits to a backward branch target."""
+
+
+def original_loop_targets(instructions):
+    targets = set()
+    for pc, word in enumerate(instructions):
+        opcode, rt = word >> 26, word >> 16 & 31
+        if (opcode in (4, 5, 6, 7, 20, 21, 22, 23)
+                or opcode == 1 and rt < 4 or word >> 21 == 0x45000000 >> 21 and rt < 4):
+            displacement = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
+            if displacement < 0:
+                targets.add(pc + 1 + displacement)
+    return targets
+
+
+@lru_cache(maxsize=4096)
+def call_instruction_profile(body):
+    instructions = tuple(word for word, in struct.iter_unpack("<I", body))
+    return instructions, frozenset(original_loop_targets(instructions))
+
+
 def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call, floating=None):
-    instructions = [word for word, in struct.iter_unpack("<I", body)]
+    instructions, loop_targets = call_instruction_profile(body)
     registers = [0] * 32
     registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
     registers[16:24] = saved
@@ -251,8 +276,13 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
         else:
             condition = execute_cop1(word, registers, fpr, condition, read, write)
 
+    visits = dict.fromkeys(loop_targets, 0)
     pc = 0
     while pc < len(instructions):
+        if pc in visits:
+            visits[pc] += 1
+            if visits[pc] > LOOP_VISITS:
+                raise OutsideLoopProfile()
         instruction = instructions[pc]
         if instruction == 0x03E00008:
             target = registers[31]
@@ -287,9 +317,11 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
                 registers[2] = result
             pc += 2
         else:
-            following = cop1_branch_step(instructions, pc, registers, read, write, decisions, condition, run)
+            following = cop1_branch_step(instructions, pc, registers, read, write,
+                                         decisions, condition, run, framed=True)
             if following is None:
-                following = branch_step(instructions, pc, registers, read, write, decisions, execute=run)
+                following = branch_step(instructions, pc, registers, read, write,
+                                        decisions, execute=run, framed=True)
             if following is None:
                 run(instruction, registers, read, write)
                 pc += 1
@@ -313,7 +345,7 @@ INDIRECT_WITNESSES = (0x08804000, 0x08804020, 0x08804040, 0x08804060)
 
 
 class CallCoverage:
-    def __init__(self, address, records):
+    def __init__(self, address, records, cyclic=False):
         self.address = address
         self.sites = {
             address + 4 * (site["word"] + 2): int(site["target"], 16) if "target" in site else None
@@ -321,12 +353,14 @@ class CallCoverage:
         }
         self.targets = {link: set() for link in self.sites}
         self.indirect = any(target is None for target in self.sites.values())
+        self.cyclic = cyclic
 
     def observe(self, events):
         sites = [(event[1], event[2]) for event in events if event[0] == "call"]
         links = [link for _, link in sites]
         reached = set(links)
-        if links != [link for link in self.sites if link in reached]:
+        if reached - self.sites.keys() or (
+                not self.cyclic and links != [link for link in self.sites if link in reached]):
             raise ValueError(f"Original call order or site differs at {self.address:08x}")
         extra = False
         for target, link in sites:
@@ -404,7 +438,7 @@ def check_direct_calls(library, direct_calls):
         branches, seeds = branch_fixture_values(body)
         directions = required_branch_directions(body, branches)
         seen_branches = set()
-        call_coverage = CallCoverage(address, evidence)
+        call_coverage = CallCoverage(address, evidence, cyclic=bool(call_instruction_profile(body)[1]))
         tested = 0
         cases = [(*fixture, None, (), False) for fixture in fixtures]
         cases.extend((fixtures[0][0], 0x210000, 0x08402588, result, None, fields, False)
@@ -467,7 +501,7 @@ def check_direct_calls(library, direct_calls):
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
                                                 *hooks(expected_events))
-            except OutsideIndirectProfile:
+            except (OutsideIndirectProfile, OutsideLoopProfile):
                 continue
             new_call_witness = call_coverage.observe(expected_events)
             has_new_coverage = new_call_witness or bool(decisions - seen_branches)
@@ -569,6 +603,7 @@ def branch_source_is_unsigned_load(instructions, branch, register, branches):
 
 def required_branch_directions(original, branches):
     instructions = [word for word, in struct.iter_unpack("<I", original)]
+    forward_only = not original_loop_targets(instructions)
     directions = set()
     for pc in branches:
         word = instructions[pc]
@@ -579,7 +614,7 @@ def required_branch_directions(original, branches):
             outcomes = (opcode in (6, 22),)
         elif rs == 0 and opcode == 1 and rt in (0, 1, 2, 3):
             outcomes = (bool(rt & 1),)
-        elif opcode == 1 and rt in (0, 1, 2, 3) and branch_source_is_unsigned_load(
+        elif forward_only and opcode == 1 and rt in (0, 1, 2, 3) and branch_source_is_unsigned_load(
             instructions, pc, rs, branches,
         ):
             outcomes = (bool(rt & 1),)
@@ -872,7 +907,7 @@ def execute_cop1(word, registers, floating, condition, read, write):
     return condition
 
 
-def cop1_branch_step(instructions, pc, registers, read, write, decisions, condition, execute):
+def cop1_branch_step(instructions, pc, registers, read, write, decisions, condition, execute, *, framed=False):
     word = instructions[pc]
     if word >> 21 != 0x45000000 >> 21:
         return None
@@ -887,8 +922,8 @@ def cop1_branch_step(instructions, pc, registers, read, write, decisions, condit
         execute(instructions[pc + 1], registers, read, write)
     delta = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
     following = pc + (1 + delta if taken else 2)
-    if not pc + 1 < following < len(instructions):
-        raise ValueError("COP1 branch outside supported forward targets")
+    if not (0 <= following < len(instructions) and (framed or pc + 1 < following)):
+        raise ValueError("COP1 branch outside supported targets")
     return following
 
 
@@ -1069,7 +1104,7 @@ def check_cop1_calls(library, bodies):
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
         required = required_branch_directions(body, branches)
-        call_coverage = CallCoverage(address, evidence)
+        call_coverage = CallCoverage(address, evidence, cyclic=bool(call_instruction_profile(body)[1]))
         seen_branches = set()
         if library is not None:
             function = getattr(library, symbol)
@@ -1152,7 +1187,7 @@ def check_cop1_calls(library, bodies):
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
                                                 *hooks(expected_events), floating=(fprs, initial_condition))
-            except (OutsideCop1Profile, OutsideIndirectProfile):
+            except (OutsideCop1Profile, OutsideIndirectProfile, OutsideLoopProfile):
                 continue
             has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
             if tested >= 5 and not has_new_coverage:
