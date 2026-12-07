@@ -12,16 +12,27 @@ from compare_builds import BASE, psp_text
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
 
 
-def original_at(elf, address, size):
+def original_at(elf, address, size, call=None):
     _, text_start, text, relocations, _ = elf
     virtual = int(address, 16) - BASE
     offset = virtual - text_start
     if not (size >= 8 and size % 4 == 0 and offset % 4 == 0
             and 0 <= offset <= len(text) - size):
         raise ValueError(f"{address} is outside aligned executable text")
-    if any(virtual <= at < virtual + size and kind & 255 for at, kind in relocations):
-        raise ValueError(f"{address} has a relocation")
-    return text[offset:offset + size]
+    original = text[offset:offset + size]
+    moves = [(at - virtual, kind) for at, kind in relocations if virtual <= at < virtual + size and kind & 255]
+    if call is None:
+        if moves:
+            raise ValueError(f"{address} has a relocation")
+    else:
+        word = call["word"]
+        if call["type"] != 4 or not 0 <= word < size // 4 - 1 or moves != [(word * 4, 4)]:
+            raise ValueError(f"{address} does not have the recorded single JAL relocation")
+        opcode, = struct.unpack_from("<I", original, word * 4)
+        target = BASE + (opcode << 2 & 0x0FFFFFFF)
+        if opcode >> 26 != 3 or target != int(call["target"], 16):
+            raise ValueError(f"{address} does not call the recorded target")
+    return original
 
 
 def check_integrated_batches(args, hunter, powered, batches):
@@ -30,6 +41,7 @@ def check_integrated_batches(args, hunter, powered, batches):
     functions = {}
     source_paths = set()
     originals = {}
+    direct_calls = {}
     for batch in batches:
         if (batch["hunter_x_elf_sha256"], batch["powered_up_elf_sha256"]) != PINNED_ELFS:
             raise ValueError(f"Incorrect input pins in batch {batch['batch']}")
@@ -46,8 +58,9 @@ def check_integrated_batches(args, hunter, powered, batches):
             entry = index[address]
             if entry["psp_import_stub"] != "false" or int(entry["body_bytes"]) != size:
                 raise ValueError(f"{address} does not match the main-game index")
-            original = original_at(hunter, address, size)
-            if digest(original) != row["psp_body_sha256"] or not address_independent(original):
+            call = row.get("direct_call")
+            original = original_at(hunter, address, size, call)
+            if digest(original) != row["psp_body_sha256"] or (call is None and not address_independent(original)):
                 raise ValueError(f"Original body or control flow mismatch at {address}")
             if row["kind"] == "powered-up":
                 prior = original_at(powered, row["powered_up_address"], size)
@@ -57,6 +70,10 @@ def check_integrated_batches(args, hunter, powered, batches):
                 raise ValueError(f"Missing source pin at {address}")
             functions[address] = row
             originals[row["symbol"]] = original
+            if call is not None:
+                if row["kind"] != "new":
+                    raise ValueError(f"Direct-call evidence is only supported for new C at {address}")
+                direct_calls[row["symbol"]] = (int(address, 16), original, call)
             source_paths.add(row["source"])
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -70,7 +87,7 @@ def check_integrated_batches(args, hunter, powered, batches):
     library = ctypes.CDLL(str(library_path))
     for row in functions.values():
         getattr(library, row["symbol"])
-    return library, originals, len(functions)
+    return library, originals, direct_calls, len(functions)
 
 
 WRITE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
@@ -79,63 +96,65 @@ READ = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctype
 MASK32 = 0xFFFFFFFF
 
 
+def execute_integer(word, registers, read, write):
+    if word == 0:
+        return
+    opcode, rs, rt, rd = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 11 & 31
+    left, right = registers[rs], registers[rt]
+    immediate, signed = word & 65535, struct.unpack("<h", struct.pack("<H", word & 65535))[0]
+    address = (left + signed) & MASK32
+    destination = rt
+    if opcode in (32, 33, 35, 36, 37):
+        width = 4 if opcode == 35 else 1 + (opcode & 1)
+        raw = read(address, width).to_bytes(width, "little")
+        value = int.from_bytes(raw, "little", signed=opcode in (32, 33))
+    elif opcode in (40, 41, 43):
+        width = {40: 1, 41: 2, 43: 4}[opcode]
+        write(address, width, right % (1 << (width * 8)))
+        return
+    elif opcode == 9:
+        value = left + signed
+    elif opcode == 10:
+        value = (left if left < 0x80000000 else left - 0x100000000) < signed
+    elif opcode == 11:
+        value = left < (signed & MASK32)
+    elif opcode == 12:
+        value = left & immediate
+    elif opcode == 13:
+        value = left | immediate
+    elif opcode == 14:
+        value = left ^ immediate
+    elif opcode == 15:
+        value = immediate << 16
+    elif opcode == 0:
+        destination = rd
+        shift = word >> 6 & 31
+        signed_left = left if left < 0x80000000 else left - 0x100000000
+        signed_right = right if right < 0x80000000 else right - 0x100000000
+        value = {33: left + right, 35: left - right, 36: left & right,
+                 37: left | right, 38: left ^ right, 39: ~(left | right),
+                 0: right << shift, 2: right >> shift, 3: signed_right >> shift,
+                 4: right << (left & 31), 6: right >> (left & 31),
+                 7: signed_right >> (left & 31),
+                 10: left if right == 0 else registers[rd],
+                 11: left if right != 0 else registers[rd],
+                 42: signed_left < signed_right, 43: left < right}[word & 63]
+    else:
+        raise ValueError(f"Unknown original leaf instruction {word:08x}")
+    if destination:
+        registers[destination] = value & MASK32
+
+
 def original_leaf(body, inputs, read, write, decisions):
     instructions = [word for word, in struct.iter_unpack("<I", body)]
     registers = [0] * 32
     registers[2], registers[4:8] = inputs[0], inputs[1:]
-    def execute(word):
-        if word == 0:
-            return
-        opcode, rs, rt, rd = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 11 & 31
-        left, right = registers[rs], registers[rt]
-        immediate, signed = word & 65535, struct.unpack("<h", struct.pack("<H", word & 65535))[0]
-        address = (left + signed) & MASK32
-        destination = rt
-        if opcode in (32, 33, 35, 36, 37):
-            width = 4 if opcode == 35 else 1 + (opcode & 1)
-            raw = read(address, width).to_bytes(width, "little")
-            value = int.from_bytes(raw, "little", signed=opcode in (32, 33))
-        elif opcode in (40, 41, 43):
-            width = {40: 1, 41: 2, 43: 4}[opcode]
-            write(address, width, right % (1 << (width * 8)))
-            return
-        elif opcode == 9:
-            value = left + signed
-        elif opcode == 10:
-            value = (left if left < 0x80000000 else left - 0x100000000) < signed
-        elif opcode == 11:
-            value = left < (signed & MASK32)
-        elif opcode == 12:
-            value = left & immediate
-        elif opcode == 13:
-            value = left | immediate
-        elif opcode == 14:
-            value = left ^ immediate
-        elif opcode == 15:
-            value = immediate << 16
-        elif opcode == 0:
-            destination = rd
-            shift = word >> 6 & 31
-            signed_left = left if left < 0x80000000 else left - 0x100000000
-            signed_right = right if right < 0x80000000 else right - 0x100000000
-            value = {33: left + right, 35: left - right, 36: left & right,
-                     37: left | right, 38: left ^ right, 39: ~(left | right),
-                     0: right << shift, 2: right >> shift, 3: signed_right >> shift,
-                     4: right << (left & 31), 6: right >> (left & 31),
-                     7: signed_right >> (left & 31),
-                     10: left if right == 0 else registers[rd],
-                     11: left if right != 0 else registers[rd],
-                     42: signed_left < signed_right, 43: left < right}[word & 63]
-        else:
-            raise ValueError(f"Unknown original leaf instruction {word:08x}")
-        if destination:
-            registers[destination] = value & MASK32
 
     pc = 0
     for _ in instructions:
         word = instructions[pc]
         if word == 0x03E00008:
-            execute(instructions[pc + 1])
+            execute_integer(instructions[pc + 1], registers, read, write)
             return registers[2]
         op = word >> 26
         rs, rt = (word >> 21) & 31, (word >> 16) & 31
@@ -152,18 +171,116 @@ def original_leaf(body, inputs, read, write, decisions):
         elif op == 1 and rt in (0, 1, 2, 3):
             taken = (signed < 0) if rt in (0, 2) else (signed >= 0)
         else:
-            execute(word)
+            execute_integer(word, registers, read, write)
             pc += 1
             continue
         decisions.add((pc, taken))
         if taken or not (op >= 20 or (op == 1 and rt in (2, 3))):
-            execute(instructions[pc + 1])
+            execute_integer(instructions[pc + 1], registers, read, write)
         delta = int.from_bytes((word & 65535).to_bytes(2, "little"), "little", signed=True)
         following = pc + (1 + delta if taken else 2)
         if not pc + 1 < following < len(instructions):
             raise ValueError("Original leaf produced a non-forward or out-of-range jump")
         pc = following
     raise ValueError("Original leaf exited without an owned return")
+
+
+def original_fixed_frame(address, body, inputs, sp, ra, read, write, call):
+    instructions = [word for word, in struct.iter_unpack("<I", body)]
+    registers = [0] * 32
+    registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
+    pc = 0
+    calls = 0
+    while pc < len(instructions):
+        instruction = instructions[pc]
+        if instruction == 0x03E00008:
+            target = registers[31]
+            execute_integer(instructions[pc + 1], registers, read, write)
+            if target != ra or registers[29] != sp or calls != 1:
+                raise ValueError(f"{address:08x} did not restore the incoming return address and stack")
+            return registers[2]
+        if instruction >> 26 == 3:
+            registers[31] = address + pc * 4 + 8
+            target = BASE + (instruction & 0x03FFFFFF) * 4
+            execute_integer(instructions[pc + 1], registers, read, write)
+            result = call(target, registers[31], registers[29], registers[4:8])
+            # The host hook returns v0. Other caller-saved registers are outside this contract.
+            for volatile in (1, 3, *range(4, 16), 24, 25):
+                registers[volatile] = 0xBAD01000 + volatile
+            registers[2] = result
+            calls += 1
+            pc += 2
+        else:
+            execute_integer(instruction, registers, read, write)
+            pc += 1
+    raise ValueError(f"{address:08x} did not return")
+
+
+def check_direct_calls(library, direct_calls):
+    callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                               ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
+
+    class Memory(ctypes.Structure):
+        _fields_ = [("context", ctypes.c_void_p), ("read", READ), ("write", WRITE)]
+
+    class Environment(ctypes.Structure):
+        _fields_ = [("memory", Memory), ("call", callback)]
+
+    class Inputs(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint32) for name in ("v0", "a0", "a1", "a2", "a3", "sp", "ra")]
+
+    fixtures = (
+        ((0x11223344, 0x1800, 0x3700, 0x5000, 0x35), 0x00210000, 0x08402588, 0),
+        ((0x00FFFFFF, 0xFFFFFF00, 0x8, 0x1110, 0xFFFF), 0xFFF10000, 0x08918888, MASK32),
+        ((0xAB901266, 0x500, 0x80000000, 0x80000004, 0x20), 0x00001000, 0x0842A000, 0x01000000),
+        ((0x871E5147, 0x00423200, 0x1, 0, 0), 0x001E4000, 0x08873890, 0x80000000),
+        ((0xFFFFFFFF, 0x4800, 0xF0400080, 0x208, 0x225), 0x0020F800, 0x08540204, 47),
+    )
+    comparisons = 0
+    for symbol, (address, body, evidence) in direct_calls.items():
+        function = getattr(library, symbol)
+        function.argtypes = [ctypes.POINTER(Environment), ctypes.POINTER(Inputs)]
+        function.restype = ctypes.c_uint32
+        for inputs, sp, ra, result in fixtures:
+            def hooks(events):
+                memory = {}
+
+                def read(at, width):
+                    events.append(("read", at, width))
+                    return sum(memory.get((at + index) & MASK32, ((at + index) >> 2 ^ 0x6E) & 255)
+                               << (8 * index) for index in range(width))
+
+                def write(at, width, value):
+                    events.append(("write", at, width, value))
+                    for index, byte in enumerate(value.to_bytes(width, "little")):
+                        memory[(at + index) & MASK32] = byte
+
+                def call(target, link, stack, arguments):
+                    events.append(("call", target, link, stack, tuple(arguments)))
+                    # The bounded mock performs one visible write outside the caller's frame.
+                    write(0x41000000 + (target & 0xFFFF), 4, result)
+                    return result
+
+                return read, write, call
+
+            expected_events = []
+            expected = original_fixed_frame(address, body, inputs, sp, ra, *hooks(expected_events))
+            call_events = [event for event in expected_events if event[0] == "call"]
+            if (len(call_events) != 1 or call_events[0][1] != int(evidence["target"], 16)
+                    or call_events[0][2] != address + 4 * (evidence["word"] + 2)):
+                raise ValueError(f"Original call event does not match the recorded target/link for {symbol}")
+            actual_events = []
+            read, write, call = hooks(actual_events)
+            environment = Environment(
+                Memory(None, READ(lambda _, at, width: read(at, width)),
+                       WRITE(lambda _, at, width, value: write(at, width, value))),
+                callback(lambda _, target, link, stack, args: call(target, link, stack, args[:4])),
+            )
+            returned = function(ctypes.byref(environment), ctypes.byref(Inputs(*inputs, sp, ra)))
+            if returned != expected or actual_events != expected_events:
+                raise ValueError(f"Direct-call behavior diverged for {symbol}, inputs {inputs}")
+            comparisons += 1
+    return comparisons
 
 
 def branch_fixture_values(original):
@@ -347,9 +464,12 @@ def main():
         if batch["batch"] != number:
             raise ValueError(f"Batch identifier mismatch in {path}")
         batches.append(batch)
-    library, originals, count = check_integrated_batches(args, hunter, powered, batches)
+    library, originals, direct_calls, count = check_integrated_batches(args, hunter, powered, batches)
     cases = check_literal_packets(library, originals)
-    leaf_cases, branch_results = check_new_leaves(library, originals)
+    leaf_cases, branch_results = check_new_leaves(
+        library, {symbol: body for symbol, body in originals.items() if symbol not in direct_calls},
+    )
+    call_cases = check_direct_calls(library, direct_calls)
     uncovered = {name: gaps for name, gaps in branch_results.items() if gaps}
     if uncovered:
         raise ValueError(f"Missing branch-direction comparisons: {uncovered}")
@@ -362,6 +482,8 @@ def main():
             "leaf_behavior_cases": leaf_cases,
             "branch_directions_uncovered": uncovered,
             "branched_functions_compared": len(branch_results),
+            "direct_call_functions_compared": len(direct_calls),
+            "direct_call_behavior_cases": call_cases,
             "compiler": version,
             "batch_sha256": {
                 f"batch-{number:03}.json": digest(
@@ -374,7 +496,8 @@ def main():
         receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8", newline="\n")
     complete_branches = sum(not gaps for gaps in branch_results.values())
     print(f"PASS: {count} pinned C studies linked; {cases} packet and {leaf_cases} leaf behavior cases; "
-          f"both directions checked for every branch in {complete_branches}/{len(branch_results)} functions")
+          f"both directions checked for every branch in {complete_branches}/{len(branch_results)} functions; "
+          f"{call_cases} fixed-frame direct-call comparisons")
 
 
 if __name__ == "__main__":

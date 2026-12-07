@@ -10,6 +10,7 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
+from call_studies import HEADER as CALL_HEADER, call_candidates, call_source
 from compare_builds import BASE, psp_text
 from leaf_studies import (
     HEADER, candidate_source, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
@@ -151,13 +152,19 @@ def main():
         novel_candidates(hunter, completed | {row[0] for row in remaining}),
         key=lambda row: (row[3], -len(row[1]), row[0]),
     )
+    wrappers = sorted(
+        call_candidates(hunter_elf, hunter, completed | {row[0] for row in remaining}
+                        | {row[0] for row in additional}),
+        key=lambda row: (-len(row[1]), row[0]),
+    )
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
+    print(f"{len(wrappers)} fixed-frame direct-call reconstructions available")
     if not args.apply:
         return
     new_count = max(0, BATCH_SIZE - len(remaining))
-    if len(additional) < new_count:
-        raise SystemExit(f"{len(remaining) + len(additional)} supported candidates remain for a future batch.")
+    if len(additional) + len(wrappers) < new_count:
+        raise SystemExit("Fewer than 50 supported candidates remain for a future batch.")
 
     files = {}
     functions = []
@@ -188,7 +195,8 @@ def main():
             destination.write_bytes(contents)
         file_pins[destination.relative_to(ROOT).as_posix()] = digest(contents)
 
-    if new_count:
+    generated = {}
+    if new_count and additional:
         new_sources = []
         source = f"src/mhx/batch-{number:03}.c"
         for address, body, statements, _ in additional[:new_count]:
@@ -202,14 +210,32 @@ def main():
                 "body_bytes": len(body),
                 "psp_body_sha256": digest(body),
             })
-        for path, contents in (("src/mhx/leaf.h", HEADER.encode()),
-                               (source, candidate_source(new_sources))):
-            target = ROOT / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.exists() and target.read_bytes() != contents:
-                raise ValueError(f"Refusing to overwrite an edited source file: {target}")
+        generated.update({"src/mhx/leaf.h": HEADER.encode(), source: candidate_source(new_sources)})
+    if new_count > len(additional):
+        new_sources = []
+        source = f"src/mhx/call-batch-{number:03}.c"
+        for address, body, statements, metadata in wrappers[:new_count - len(additional)]:
+            symbol = f"mhx_{address}"
+            new_sources.append((symbol, statements))
+            functions.append({
+                "hunter_x_address": address,
+                "kind": "new",
+                "symbol": symbol,
+                "source": source,
+                "body_bytes": len(body),
+                "psp_body_sha256": digest(body),
+                "direct_call": metadata,
+            })
+        generated.update({"src/mhx/leaf.h": HEADER.encode(), "src/mhx/call_leaf.h": CALL_HEADER.encode(),
+                          source: call_source(new_sources)})
+    for path, contents in generated.items():
+        target = ROOT / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() and target.read_bytes() != contents:
+            raise ValueError(f"Refusing to overwrite an edited source file: {target}")
+        if not target.exists():
             target.write_bytes(contents)
-            file_pins[path] = digest(contents)
+        file_pins[path] = digest(contents)
 
     manifest = {
         "batch": number,

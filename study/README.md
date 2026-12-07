@@ -25,12 +25,19 @@ game. Download the HTML and open it locally to inspect and filter the map.
   branch-likely slots run only when the branch is taken. Branch fixtures
   vary inputs and memory independently. The batch gate requires every
   condition to take both directions in at least one original-vs-C comparison.
+- **Direct-call routines.** The checker verifies the caller's single JAL
+  relocation and original target. The fixtures compare ordered memory
+  accesses, the call target and link, the adjusted stack pointer, four
+  argument registers, and the return value. The original-word runner also
+  checks the restored stack pointer and return address. The callee itself
+  is a mock with scripted return values and an observable memory write.
 - **Integration.** After a full batch is present, the checker compares original
   bodies and source pins, links the current and prior batches with strict
   compiler warnings and unresolved symbols treated as errors, and resolves
   every registered C symbol. The bounded tests include two reused packet
   writers at three starting addresses and at least five fixtures per newly
-  reconstructed leaf. The checker records the actual counts in each receipt.
+  reconstructed leaf or direct-call routine. The checker records the
+  actual counts in each receipt.
 
 The linked library is a host-side study artifact. The original guest calling
 conventions and full gameplay behavior are outside these tests. The copied
@@ -60,7 +67,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 6 --output-dir ./local/build --cc $gcc --record
+    --through 7 --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
