@@ -14,7 +14,7 @@ from cop1_studies import (
     FP_CONDITION, any_branch as cop1_branch, has_cop1, select_branch as cop1_select, translate_cop1, trunc_word,
 )
 from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, keep_used, translate_run
-from replay_scenarios import GENERATED_NAN
+from replay_scenarios import GENERATED_NAN_WORDS
 
 
 HEADER = """#ifndef MHX_CALL_LEAF_H
@@ -164,7 +164,8 @@ def decode_context(body):
     call_end = restore_start if last_return == len(words) - 2 else len(words)
     calls = [pc for pc, word in enumerate(words[:call_end]) if is_link_call(word)]
     if (len(saves) != len(slots) or dict(saves.values()) != slots
-            or calls and (31 not in slots or max(saves) >= calls[0] or calls[-1] + 1 >= call_end
+            or calls and (31 not in slots or max(saves) > calls[0] + 1 or calls[-1] + 1 >= call_end
+                          or any(reg == 31 and pc >= calls[0] for pc, (reg, _) in saves.items())
                           or any(next_call - call < 2 for call, next_call in zip(calls, calls[1:])))):
         return None
     return words, frame, saves, restores, restore_start, calls
@@ -579,9 +580,10 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
                         if statements:
                             expanded = EXTENDED_ARGUMENTS
             if statements:
-                if address == GENERATED_NAN:
+                nan_word = GENERATED_NAN_WORDS.get(address)
+                if nan_word is not None:
                     quotient = "fpr[0] = mhx_bits32(mhx_float32(fpr[0]) / mhx_float32(fpr[0]));"
-                    if (words[38:40] != (0x44800000, 0x46000003) or statements.count(quotient) != 1
+                    if (words[nan_word - 1:nan_word + 1] != (0x44800000, 0x46000003) or statements.count(quotient) != 1
                             or statements[statements.index(quotient) - 1].strip() not in
                             ("fpr[0] = 0u;", "fpr[0] = gpr[0];")):
                         raise ValueError(f"{address:08x} differs from the original zero-divide path")

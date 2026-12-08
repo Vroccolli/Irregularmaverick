@@ -27,8 +27,8 @@ from mapped_text import MappedText
 from lane_fixtures import lane_alias_offsets, overlapping_lanes
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
-from replay_scenarios import (BOUNDED_BRANCH_PROOFS, BOUNDED_SUBTRACTION, BYTE_SELECTOR, GENERATED_NAN,
-                              NONFINITE_ADDITION, ONE_HOT_DISPATCH, ONE_HOT_DISPATCH_SHA256,
+from replay_scenarios import (BOUNDED_BRANCH_PROOFS, BOUNDED_SUBTRACTION, BYTE_SELECTOR, GENERATED_NAN_WORDS,
+                              NONFINITE_ADDITION, NONFINITE_SELF_ADDITION, ONE_HOT_DISPATCH, ONE_HOT_DISPATCH_SHA256,
                               NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS,
                               byte_selector_cases, original_path_replays, profile_evidence)
 from reused_bank_check import BANK_COPY_MATCHES, check_reused_banks
@@ -466,12 +466,15 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             if (isinstance(decisions, BranchTrace) and word >> 21 == 0x46000000 >> 21
                     and word & 63 in (50, 60, 62)):
                 decisions.floating_test(word >> 11 & 31, word >> 16 & 31, fpr)
-            if address == GENERATED_NAN and word == 0x46000003 and not fpr[0] & 0x7FFFFFFF:
+            if address in GENERATED_NAN_WORDS and word == 0x46000003 and not fpr[0] & 0x7FFFFFFF:
                 # The PSP returns this quiet NaN for zero divided by zero with traps disabled.
                 fpr[0] = 0x7FC00000
             elif address == NONFINITE_ADDITION and word == 0x46006000 and 0x7FC00000 in (fpr[12], fpr[0]):
                 # The bounded ADD.S fixture supplies a canonical quiet NaN.
                 fpr[0] = 0x7FC00000
+            elif address == NONFINITE_SELF_ADDITION and word == 0x46000000 and fpr[0] == 0x7FC00000:
+                # Adding this canonical quiet NaN to itself preserves its bits.
+                pass
             else:
                 condition = execute_cop1(word, registers, fpr, condition, read, write, saturating_trunc=saturating_trunc)
         if update is not None:
@@ -1748,6 +1751,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             tuple(words), known_jump_edges(address, switches, jumps),
             address in NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS.get(address),
             bounded_subtraction=address == BOUNDED_SUBTRACTION,
+            forced_directions=tuple(bounded_branch_proofs(address, body).items()) if address == 0x0887B99C else (),
         )
         proofs = {**proofs, **bounded_branch_proofs(address, body)}
         required = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}

@@ -766,12 +766,13 @@ def literal_fallthrough_directions(words, switches):
 
 @lru_cache(maxsize=4096)
 def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch=None, *,
-                       bounded_subtraction=False):
+                       bounded_subtraction=False, forced_directions=()):
     """Return fixed outcomes and the reachable instruction starts if analysis closed."""
     incoming = {(0, None): State(EMPTY)}
     pending = deque([(0, None)])
     outcomes = defaultdict(set)
     switches = dict(switch_edges)
+    forced = dict(forced_directions)
     fallback = literal_fallthrough_directions(words, switches)
 
     def advance(word, state):
@@ -820,7 +821,8 @@ def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch
             likely = branch_mode(word)
             target = pc + 1 + immediate_signed(word & 65535)
             successors = []
-            for taken in possible(word, before):
+            options = (forced[pc],) if pc in forced else possible(word, before)
+            for taken in options:
                 outcomes[pc].add(taken)
                 state = refine(word, before, taken)
                 if taken or not likely:

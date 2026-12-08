@@ -186,7 +186,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     }
     branches = {pc: split_exits.get(pc, target) for pc, target in branches.items()}
     jumps = {pc: split_exits.get(pc, target) for pc, target in jumps.items()}
-    controls = (saves.keys() - {delayed_save}) | set(calls) | branches.keys() | switches.keys() | jumps.keys()
+    call_slot_save = last_save if calls and last_save == calls[0] + 1 else None
+    controls = (saves.keys() - {delayed_save, call_slot_save}) | set(calls) | branches.keys() | switches.keys() | jumps.keys()
     delays = {pc + 1 for pc in (*calls, *branches, *switches, *jumps)}
     protected = delays | interiors
     targets = set(branches.values()) | set(jumps.values()) | {target for destinations in switches.values() for target in destinations}
