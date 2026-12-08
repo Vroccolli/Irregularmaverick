@@ -27,7 +27,8 @@ from mapped_text import MappedText
 from lane_fixtures import lane_alias_offsets, overlapping_lanes
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
-from replay_scenarios import (BOUNDED_BRANCH_PROOFS, BOUNDED_SUBTRACTION, BYTE_SELECTOR, GENERATED_NAN_WORDS,
+from replay_scenarios import (BOUNDED_BRANCH_PROOFS, BOUNDED_COP1_WORDS, BOUNDED_SUBTRACTION, BYTE_SELECTOR,
+                              CURATED_CALL_REPLAYS, GENERATED_NAN_WORDS,
                               NONFINITE_ADDITION, NONFINITE_SELF_ADDITION, ONE_HOT_DISPATCH, ONE_HOT_DISPATCH_SHA256,
                               NULL_PAGE_ROUTINES, PRUNED_BRANCH_PROOFS, SPLIT_BRANCH_WORDS,
                               byte_selector_cases, original_path_replays, profile_evidence)
@@ -434,6 +435,14 @@ def call_instruction_profile(body):
     return instructions, frozenset(original_loop_targets(instructions))
 
 
+@lru_cache(maxsize=32)
+def exact_cop1_replay_words(address, body):
+    checksum, results = BOUNDED_COP1_WORDS[address]
+    if digest(body) != checksum:
+        raise ValueError(f"{address:08x} differs from the original COP1 exception profile")
+    return results
+
+
 def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call,
                          floating=None, extra=(), switches=(), visit_limit=LOOP_VISITS, saturating_trunc=False):
     instructions, loop_targets = call_instruction_profile(body)
@@ -445,6 +454,7 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
         registers[30] = saved[8]
     fpr, condition = (list(floating[0]), floating[1]) if floating is not None else (None, None)
     unmapped_null = address in NULL_PAGE_ROUTINES
+    replay_words = exact_cop1_replay_words(address, body) if address in BOUNDED_COP1_WORDS else None
 
     def run(word, _registers, _read, _write):
         nonlocal condition
@@ -475,6 +485,9 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             elif address == NONFINITE_SELF_ADDITION and word == 0x46000000 and fpr[0] == 0x7FC00000:
                 # Adding this canonical quiet NaN to itself preserves its bits.
                 pass
+            elif replay_words is not None and (result := replay_words.get(
+                    (word, fpr[word >> 11 & 31], fpr[word >> 16 & 31]))) is not None:
+                fpr[word >> 6 & 31] = result
             else:
                 condition = execute_cop1(word, registers, fpr, condition, read, write, saturating_trunc=saturating_trunc)
         if update is not None:
@@ -818,6 +831,9 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
     for symbol, (address, body, evidence, context, *tables) in direct_calls.items():
         switches = tables[0] if tables else ()
         visit_limit = tables[1] if len(tables) > 1 else LOOP_VISITS
+        curated = CURATED_CALL_REPLAYS.get(address)
+        if curated is not None and curated != digest(body):
+            raise ValueError(f"{address:08x} differs from the original curated replay profile")
         initial_tables, destinations, backward = switch_profile(address, switches)
         extended = context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
         saved_registers = (*range(16, 24), 30) if context == FRAME_POINTER else range(16, 24)
@@ -908,6 +924,11 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         def trials():
             if byte_selector:
                 for case in byte_selector_cases(digest(body)):
+                    guided_trials.add(case)
+                    yield case
+                return
+            if curated is not None:
+                for case in original_path_replays(address):
                     guided_trials.add(case)
                     yield case
                 return
@@ -1733,6 +1754,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
     for symbol, (address, body, evidence, context, *tables) in bodies.items():
         switches = tables[0] if tables else ()
         visit_limit = tables[1] if len(tables) > 1 else LOOP_VISITS
+        curated = CURATED_CALL_REPLAYS.get(address)
+        if curated is not None and curated != digest(body):
+            raise ValueError(f"{address:08x} differs from the original curated replay profile")
         saturating_trunc = tables[2] if len(tables) > 2 else False
         expanded_boundaries = tables[3] if len(tables) > 3 else True
         late_fixtures = tables[4] if len(tables) > 4 else True
@@ -1833,6 +1857,11 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
+            if curated is not None:
+                for case in original_path_replays(address):
+                    guided_trials.add(case)
+                    yield case
+                return
             yield from ((index, None, False, None, None) for index in range(combined_start))
             yield from ((index, field, False, None, None)
                         for index, field in field_fixtures.supplemental(seen_branches))

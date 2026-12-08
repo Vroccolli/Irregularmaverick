@@ -583,9 +583,14 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
                 nan_word = GENERATED_NAN_WORDS.get(address)
                 if nan_word is not None:
                     quotient = "fpr[0] = mhx_bits32(mhx_float32(fpr[0]) / mhx_float32(fpr[0]));"
-                    if (words[nan_word - 1:nan_word + 1] != (0x44800000, 0x46000003) or statements.count(quotient) != 1
+                    # The square-root branch sets f0 to zero in its taken delay slot at PC 19.
+                    square_root_delay = (address == 0x0898ACC0 and nan_word == 26 and
+                                         words[18:20] == (0x04820007, 0x44800000) and
+                                         words[25:27] == (0xFFFFFFFF, 0x46000003))
+                    if (statements.count(quotient) != 1 or (not square_root_delay and (
+                            words[nan_word - 1:nan_word + 1] != (0x44800000, 0x46000003)
                             or statements[statements.index(quotient) - 1].strip() not in
-                            ("fpr[0] = 0u;", "fpr[0] = gpr[0];")):
+                            ("fpr[0] = 0u;", "fpr[0] = gpr[0];")))):
                         raise ValueError(f"{address:08x} differs from the original zero-divide path")
                     statements = tuple("fpr[0] = 0x7fc00000u;" if item == quotient else item for item in statements)
                 direct_targets = dict(zip(direct, targets))

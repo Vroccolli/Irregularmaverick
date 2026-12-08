@@ -42,6 +42,11 @@ def loop_visit_limit(words):
     # This audited initializer clears 0xFEE bytes before processing callbacks.
     if len(words) == 145 and sha256(pack("<145I", *words)).hexdigest() == FIXED_CLEAR_LOOP_SHA256:
         return 0xFEE + 1
+    # The dictionary clears 4096 entries; the formatter tests exponents down to -1021.
+    if len(words) == 212 and sha256(pack("<212I", *words)).hexdigest() == "d79574be387cb388e56d1b9263a69d954bf3f6490d48238bddf75d0da1e16d1e":
+        return 4097
+    if len(words) == 472 and sha256(pack("<472I", *words)).hexdigest() == "92e086536e64d83982a580721518330199b49bb9216ae46cebf8b8581a31ec68":
+        return 1025
     loops = {}
     for pc, branch in enumerate(words):
         if branch >> 26 not in (5, 21):
