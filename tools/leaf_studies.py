@@ -173,6 +173,8 @@ def immediate_expression(word, values):
     if opcode == 10:
         return rt, f"({base} ^ 0x80000000u) < 0x{(delta & 0xffffffff) ^ 0x80000000:08x}u"
     if opcode == 11:
+        if delta == 0:
+            return rt, "0u"
         return rt, f"{base} < 0x{delta & 0xffffffff:08x}u"
     return None
 
