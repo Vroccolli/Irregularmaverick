@@ -1,13 +1,17 @@
 """Reconstruct selected fixed-frame PSP routines with direct calls."""
 
 import struct
+from functools import partial
 
-from call_control_flow import control_flow_body, frame_allocation, local_jump_targets, return_value_move
+from call_control_flow import (
+    control_flow_body, frame_allocation, frame_register, local_jump_targets, loop_visit_limit, return_stack_release,
+    return_value_setup,
+)
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER
 
 from compare_builds import BASE
 from cop1_studies import (
-    FP_CONDITION, any_branch as cop1_branch, has_cop1, select_branch as cop1_select, translate_cop1,
+    FP_CONDITION, any_branch as cop1_branch, has_cop1, select_branch as cop1_select, translate_cop1, trunc_word,
 )
 from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, keep_used, translate_run
 
@@ -93,7 +97,6 @@ typedef struct {
 #endif
 """
 
-SAVED_REGISTERS = {*range(16, 24), 30, 31}
 STACK_LOADS = {32: 1, 33: 2, 35: 4, 36: 1, 37: 2, 49: 4}
 STACK_STORES = {40: 1, 41: 2, 43: 4, 57: 4}
 
@@ -122,29 +125,31 @@ def valid_stack_access(word, frame, saved_slots):
 
 def decode_context(body):
     words = tuple(word for word, in struct.iter_unpack("<I", body))
-    if not 2 <= len(words) <= 1024:
+    if len(words) < 2:
         return None
     last_return = next((i for i in range(len(words) - 2, -1, -1) if words[i] == 0x03E00008), None)
     if last_return is None:
         return None
-    if words[last_return + 1] >> 16 != 0x27BD:
+    release = return_stack_release(words, last_return)
+    if release is None:
         if words[0] >> 16 == 0x27BD:
             return None
         if len(words) <= 192 and not any(map(is_link_call, words)):
             return words, 0, {}, [], last_return, []
         return None
-    frame = words[last_return + 1] & 0xFFFF
+    frame = words[release] & 0xFFFF
     allocation = frame_allocation(words, frame)
-    if not 8 <= frame <= 1024 or frame % 8 or allocation is None:
+    if not 4 <= frame <= 1024 or frame % 4 or allocation is None:
         return None
-    restore_start = last_return - int(last_return > 0 and return_value_move(words[last_return - 1]))
+    before_release = min(last_return, release)
+    restore_start = before_release - int(before_release > 0 and return_value_setup(words[before_release - 1]))
     restores = []
     while restore_start > 0:
         word = words[restore_start - 1]
-        reg, slot = word >> 16 & 31, word & 65535
-        if word >> 26 != 35 or word >> 21 & 31 != 29 or reg not in SAVED_REGISTERS:
+        reg = frame_register(word, load=True)
+        if reg is None:
             break
-        restores.insert(0, (reg, slot))
+        restores.insert(0, (reg, word & 65535))
         restore_start -= 1
     slots = dict(restores)
     if (len(restores) != len(slots) or len(set(slots.values())) != len(slots)
@@ -152,12 +157,12 @@ def decode_context(body):
         return None
     saves = {}
     for pc, word in enumerate(words[allocation + 1:restore_start], allocation + 1):
-        reg, slot = word >> 16 & 31, word & 65535
-        if word >> 26 == 43 and word >> 21 & 31 == 29 and slots.get(reg) == slot:
+        reg, slot = frame_register(word, load=False), word & 65535
+        if reg is not None and slots.get(reg) == slot:
             saves[pc] = (reg, slot)
     call_end = restore_start if last_return == len(words) - 2 else len(words)
     calls = [pc for pc, word in enumerate(words[:call_end]) if is_link_call(word)]
-    if (len(saves) != len(slots) or dict(saves.values()) != slots or len(calls) > 40
+    if (len(saves) != len(slots) or dict(saves.values()) != slots
             or calls and (31 not in slots or max(saves) >= calls[0] or calls[-1] + 1 >= call_end
                           or any(next_call - call < 2 for call, next_call in zip(calls, calls[1:])))):
         return None
@@ -232,11 +237,11 @@ def constant_branch(word):
     return None
 
 
-def translate_conditional_context(decoded, address, floating=False):
+def translate_conditional_context(decoded, address, floating=False, *, saturating_trunc=False):
     words, frame, saves, restores, restore_start, calls = decoded
     branch_match = cop1_branch if floating else is_branch
     branch_decode = cop1_select if floating else branch_condition
-    translate = translate_cop1 if floating else translate_run
+    translate = partial(translate_cop1, saturating_trunc=saturating_trunc) if floating else translate_run
     branches = [pc for pc in range(1, restore_start) if branch_match(words[pc])]
     indirect = any(is_indirect_call(words[pc]) for pc in calls)
     if len(branches) > 10 or (branches and max(saves, default=0) >= branches[0]) or (not branches and not floating and not indirect):
@@ -463,6 +468,11 @@ def call_source(rows):
     lines = [f'#include "{header}"']
     if any("abort();" in statement for _, statements, _, _ in rows for statement in statements):
         lines.append("#include <stdlib.h>")
+    if any("mhx_trunc_word(" in statement for _, statements, _, _ in rows for statement in statements):
+        lines.extend(["", "static uint32_t mhx_trunc_word(float value)", "{",
+                      "    if (!(value < 0x1p31f)) {", "        return 0x7fffffffu;", "    }",
+                      "    if (value <= -0x1p31f) {", "        return 0x80000000u;", "    }",
+                      "    return (uint32_t)(int32_t)value;", "}"])
     for symbol, statements, context, floating in rows:
         if context == FRAME_POINTER:
             if floating:
@@ -529,6 +539,7 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
                 current_classic = decode_frame(projected_body) if not indirect else None
                 current_context = decode_context(projected_body)
             floating = any(map(has_cop1, words))
+            saturating_trunc = floating and any(map(trunc_word, words))
             frame_pointer = current_context and any(reg == 30 for reg, _ in current_context[3])
             switch_tables = (mapped.switch_tables.identify(address, projected_body, data_relocations)
                              if mapped and 0x00200008 in words else ())
@@ -537,17 +548,23 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
             expanded = statements is None
             if expanded and current_context:
                 multiple_exits = current_context[0].count(0x03E00008) > 1
-                simple_frame = words[0] >> 16 == 0x27BD and words[-2] == 0x03E00008 and not return_value_move(words[-3])
-                if current_context[1] and simple_frame and not (multiple_exits or frame_pointer or switch_tables or jumps):
+                simple_frame = words[0] >> 16 == 0x27BD and words[-2] == 0x03E00008 and not return_value_setup(words[-3])
+                saved_floating = any(reg >= 32 for reg, _ in current_context[3])
+                if current_context[1] and simple_frame and not (
+                    multiple_exits or frame_pointer or saved_floating or switch_tables or jumps
+                ):
                     if not floating and not indirect:
                         statements = translate_context(current_context, address)
-                    statements = statements or translate_conditional_context(current_context, address, floating)
+                    statements = statements or translate_conditional_context(
+                        current_context, address, floating, saturating_trunc=saturating_trunc,
+                    )
                 if not statements or len(statements) > 250:
                     options = dict(
                         valid_stack_access=valid_stack_access,
                         is_indirect_call=is_indirect_call, constant_branch=constant_branch,
                         relocated_target=relocated_target, volatile=VOLATILE,
-                        switch_tables=switch_tables,
+                        switch_tables=switch_tables, visit_limit=loop_visit_limit(current_context[0]),
+                        saturating_trunc=saturating_trunc,
                     )
                     compact = control_flow_body(current_context, address, floating, extended=bool(frame_pointer), **options)
                     if compact and (not statements or len(compact) < len(statements)):

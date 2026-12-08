@@ -47,8 +47,11 @@ class WordOrigin:
                 return None
         if word == self.original:
             return None
-        if self.kind == "field" and word >= 1 << (self.key[1] * 8):
+        if self.kind in ("field", "callback-field") and word >= 1 << (self.key[1] * 8):
             return None
+        if self.kind == "callback-field":
+            address, width, *callback = self.key
+            return self.kind, (address, width, word, *callback)
         return self.kind, (*self.key, word)
 
 

@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from call_studies import COP1_CALL_HEADER, CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
-from call_control_flow import local_jump_evidence
+from call_control_flow import LOOP_VISITS, local_jump_evidence, loop_visit_limit
 from compare_builds import BASE, psp_text
 from cop1_studies import HEADER as COP1_HEADER, cop1_source, reconstruct_cop1
 from coverage_scan import screen
@@ -23,6 +23,8 @@ from leaf_studies import (
 )
 from mapped_text import MappedText
 from sparse_code import read_sparse_ranges
+from vfpu_check import check_vfpu
+from vfpu_studies import c_study as vector_source, decode as decode_vfpu
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,6 +179,13 @@ def covered_cop1_candidates(rows, count):
     return selected
 
 
+def vfpu_candidates(hunter, excluded):
+    for body, rows in hunter.items():
+        eligible = [f"{address:08x}" for address, clean in rows if clean and f"{address:08x}" not in excluded]
+        if eligible and (program := decode_vfpu(body)) is not None:
+            yield from ((address, body, program) for address in eligible)
+
+
 def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
     # The original-word screen runs before a candidate enters the batch.
     # The integration check still needs the linked native implementation.
@@ -203,17 +212,20 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
         group = []
         tasks = {}
         for candidate in wrappers[start:start + 48]:
-            address, _, _, sites, context, projected, _, floating, switches, layout = candidate
+            address, _, statements, sites, context, projected, _, floating, switches, layout = candidate
             key = None
             if (floating or switches or layout or context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
                     or any("target_register" in site for site in sites)
                     or any(word >> 26 == 2 or is_branch(word) for word, in struct.iter_unpack("<I", projected))):
                 switch_evidence = [table.evidence() for table in switches]
+                visit_limit = loop_visit_limit(tuple(word for word, in struct.iter_unpack("<I", projected)))
+                saturating_trunc = floating and any("mhx_trunc_word(" in statement for statement in statements)
                 key = digest(json.dumps([address, sites, context, floating, digest(projected), switch_evidence,
-                                         loaded_data is not None, layout.evidence() if layout else None],
+                                         loaded_data is not None, layout.evidence() if layout else None,
+                                         visit_limit, saturating_trunc],
                                         sort_keys=True).encode())
                 if not isinstance(cache.get(key), bool):
-                    tasks[key] = (address, projected, sites, context, floating, switches)
+                    tasks[key] = (address, projected, sites, context, floating, switches, visit_limit, saturating_trunc)
             group.append((candidate, key))
         if tasks:
             cache.update(zip(tasks, screen(list(tasks.values()), loaded_data), strict=True))
@@ -271,6 +283,7 @@ def main():
         additional = [row for row in additional if not branch_gaps.get(f"mhx_{row[0]}")]
     excluded = completed | {row[0] for row in remaining} | {row[0] for row in additional}
     cop1 = sorted(cop1_candidates(hunter, excluded, mapped), key=lambda row: (-len(row[1]), row[0]))
+    vfpu = sorted(vfpu_candidates(hunter, excluded), key=lambda row: row[0])
     with (ROOT / "index/main-functions.csv").open(newline="", encoding="utf-8") as file:
         index = {int(row["address"], 16): row for row in csv.DictReader(file)}
     imports = {address for address, row in index.items() if row["psp_import_stub"] == "true"}
@@ -295,19 +308,24 @@ def main():
     print(f"{len(candidates)} exact C transfer candidates; {len(remaining)} still available")
     print(f"{len(additional)} additional address-listed leaf reconstructions available")
     print(f"{len(cop1)} scalar COP1 leaf reconstructions available")
+    print(f"{len(vfpu)} VFPU leaf reconstructions available")
     print(f"{len(wrappers)} fixed-frame call reconstructions available")
     if not args.apply:
         return
     new_count = max(0, BATCH_SIZE - len(remaining))
     needed_cop1 = max(0, new_count - len(additional))
     selected_cop1 = covered_cop1_candidates(cop1, needed_cop1) if needed_cop1 else []
-    needed_wrappers = max(0, new_count - len(additional) - len(selected_cop1))
-    coverage_cache = ROOT / "local" / "call-coverage-cache.json"
+    needed_vfpu = max(0, new_count - len(additional) - len(selected_cop1))
     selected_leaf_addresses = {row[0] for row in selected_cop1}
+    selected_vfpu = [row for row in vfpu if row[0] not in selected_leaf_addresses][:needed_vfpu]
+    check_vfpu(None, {f"mhx_{address}": body for address, body, _ in selected_vfpu})
+    needed_wrappers = needed_vfpu - len(selected_vfpu)
+    coverage_cache = ROOT / "local" / "call-coverage-cache.json"
+    selected_leaf_addresses.update(row[0] for row in selected_vfpu)
     wrappers = [row for row in wrappers if row[0] not in selected_leaf_addresses]
     selected_wrappers = (covered_call_candidates(wrappers, needed_wrappers, coverage_cache, LoadedData(args.hunter_x))
                          if needed_wrappers else [])
-    if len(additional) + len(selected_cop1) + len(selected_wrappers) < new_count:
+    if len(selected_wrappers) < needed_wrappers:
         raise SystemExit("Fewer than 50 supported candidates remain for a future batch.")
 
     files = {}
@@ -376,6 +394,23 @@ def main():
             })
         generated.update({"src/mhx/leaf.h": HEADER.encode(), "src/mhx/cop1.h": COP1_HEADER.encode(),
                           source: cop1_source(new_sources)})
+    if selected_vfpu:
+        source = f"src/mhx/vfpu-batch-{number:03}.c"
+        units = ['#include "cop1.h"\n']
+        for address, body, program in selected_vfpu:
+            symbol = f"mhx_{address}"
+            units.append(vector_source(symbol, program))
+            functions.append({
+                "hunter_x_address": address,
+                "kind": "new",
+                "symbol": symbol,
+                "source": source,
+                "body_bytes": len(body),
+                "psp_body_sha256": digest(body),
+                "vfpu_leaf": True,
+            })
+        generated.update({"src/mhx/leaf.h": HEADER.encode(), "src/mhx/cop1.h": COP1_HEADER.encode(),
+                          source: "\n".join(units).encode()})
     if selected_wrappers:
         new_sources = []
         source = f"src/mhx/call-batch-{number:03}.c"
@@ -384,6 +419,7 @@ def main():
             new_sources.append((symbol, statements, context, floating))
             original_bytes = layout.body(body) if layout else body
             jumps = local_jump_evidence(tuple(word for word, in struct.iter_unpack("<I", body)), int(address, 16))
+            visit_limit = loop_visit_limit(tuple(word for word, in struct.iter_unpack("<I", projected)))
             functions.append({
                 "hunter_x_address": address,
                 "kind": "new",
@@ -397,8 +433,10 @@ def main():
                 **({EXTENDED_ARGUMENTS: True} if context in (EXTENDED_ARGUMENTS, FRAME_POINTER) else {}),
                 **({FRAME_POINTER: True} if context == FRAME_POINTER else {}),
                 **({"cop1_call_context": True} if floating else {}),
+                **({"cop1_saturating_trunc": True} if floating and any("mhx_trunc_word(" in s for s in statements) else {}),
                 **({"switch_tables": [table.evidence() for table in switches]} if switches else {}),
                 **({"local_jumps": jumps} if jumps else {}),
+                **({"loop_visit_limit": visit_limit} if visit_limit != LOOP_VISITS else {}),
                 **({"code_ranges": layout.evidence()} if layout else {}),
                 **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
                    if data_relocations else {}),

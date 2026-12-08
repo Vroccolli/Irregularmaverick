@@ -34,10 +34,10 @@ def original_coverage(tasks, loaded_data):
     from check_c_batch import check_cop1_calls, check_direct_calls
 
     results = []
-    for address, projected, sites, context, floating, switches in tasks:
+    for address, projected, sites, context, floating, switches, *limits in tasks:
         check = check_cop1_calls if floating else check_direct_calls
         try:
-            _, gaps = check(None, {f"mhx_{address}": (int(address, 16), projected, sites, context, switches)},
+            _, gaps = check(None, {f"mhx_{address}": (int(address, 16), projected, sites, context, switches, *limits)},
                             loaded_data)
         except ValueError:
             results.append(False)
@@ -52,8 +52,8 @@ def screen(tasks, loaded_data):
         return original_coverage(tasks, loaded_data)
 
     def run_group(group):
-        rows = [(address, projected.hex(), sites, context, floating, serialized_switches(switches))
-                for address, projected, sites, context, floating, switches in group]
+        rows = [(address, projected.hex(), sites, context, floating, serialized_switches(switches), *limits)
+                for address, projected, sites, context, floating, switches, *limits in group]
         data = str(loaded_data.path) if loaded_data is not None else None
         return run_worker({"path": data, "rows": rows})
 
@@ -77,9 +77,9 @@ def compare_native_calls(library, direct, cop1, loaded_data):
     if workers == 1 or len(direct) + len(cop1) < 9:
         return native_call_checks(library, direct, cop1, loaded_data)
 
-    rows = [(symbol, address, body.hex(), sites, context, floating, serialized_switches(switches))
+    rows = [(symbol, address, body.hex(), sites, context, floating, serialized_switches(switches), *limits)
             for catalog, floating in ((direct, False), (cop1, True))
-            for symbol, (address, body, sites, context, switches) in catalog.items()]
+            for symbol, (address, body, sites, context, switches, *limits) in catalog.items()]
     rows.sort(key=lambda row: len(row[2]), reverse=True)
     data = str(loaded_data.path) if loaded_data is not None else None
     jobs = [{"path": data, "library": library._name, "rows": rows[index::workers]} for index in range(workers)]
@@ -99,12 +99,12 @@ if __name__ == "__main__":
     loaded_data = LoadedData(Path(job["path"])) if job["path"] else None
     if "library" in job:
         direct, cop1 = {}, {}
-        for symbol, address, body, sites, context, floating, switches in job["rows"]:
+        for symbol, address, body, sites, context, floating, switches, *limits in job["rows"]:
             catalog = cop1 if floating else direct
-            catalog[symbol] = address, bytes.fromhex(body), sites, context, parsed_switches(switches)
+            catalog[symbol] = address, bytes.fromhex(body), sites, context, parsed_switches(switches), *limits
         result = native_call_checks(ctypes.CDLL(job["library"]), direct, cop1, loaded_data)
     else:
-        tasks = [(address, bytes.fromhex(projected), sites, context, floating, parsed_switches(switches))
-                 for address, projected, sites, context, floating, switches in job["rows"]]
+        tasks = [(address, bytes.fromhex(projected), sites, context, floating, parsed_switches(switches), *limits)
+                 for address, projected, sites, context, floating, switches, *limits in job["rows"]]
         result = original_coverage(tasks, loaded_data)
     print(json.dumps(result))

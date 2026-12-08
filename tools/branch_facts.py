@@ -28,6 +28,7 @@ class State:
     float_test: tuple | None = None
     hi: tuple = UNKNOWN
     lo: tuple = UNKNOWN
+    offsets: frozenset = frozenset()
 
 
 def pair(left, right):
@@ -36,6 +37,17 @@ def pair(left, right):
 
 def partners(pairs, register):
     return {right if left == register else left for left, right in pairs if register in (left, right)}
+
+
+def register_delta(state, first, second):
+    """Return the known register difference modulo 2**32."""
+    key = pair(first, second)
+    if first == second or key in state.equal:
+        return 0
+    for left, right, delta in state.offsets:
+        if (left, right) == key:
+            return (delta if first == left else -delta) & MASK
+    return None
 
 
 def assign(state, register, value, source=None):
@@ -56,7 +68,8 @@ def assign(state, register, value, source=None):
         equal |= frozenset(pair(register, other)
                            for other in partners(equal, source) | {source})
         different |= frozenset(pair(register, other) for other in partners(different, source))
-    return update_state(state, bits=bits, equal=equal, different=different)
+    return update_state(state, bits=bits, equal=equal, different=different,
+                        offsets=frozenset(item for item in state.offsets if register not in item[:2]))
 
 
 def relate(state, rs, rt, same):
@@ -325,6 +338,35 @@ def copy_source(word, state):
     return None
 
 
+def affine_source(word, state, source):
+    if source is not None:
+        return source, 0
+    opcode, rs, rt, shift, op = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 6 & 31, word & 63
+    if opcode == 9:
+        return rs, immediate_signed(word & 65535)
+    if opcode or shift or op not in (33, 35):
+        return None
+    right = constant(state.bits[rt])
+    if right is not None:
+        return rs, right if op == 33 else -right
+    left = constant(state.bits[rs])
+    return (rt, left) if op == 33 and left is not None else None
+
+
+def affine_offsets(before, after, register, source, step):
+    offsets = set(after.offsets)
+    peers = partners(before.equal, source) | {source}
+    peers.update(right if source == left else left for left, right, _ in before.offsets
+                 if source in (left, right))
+    for other in peers - {register}:
+        known = register_delta(before, source, other)
+        if known is not None:
+            first, second = pair(register, other)
+            displacement = known + step
+            offsets.add((first, second, (displacement if first == register else -displacement) & MASK))
+    return update_state(after, offsets=frozenset(offsets))
+
+
 def step(word, state):
     write = result(word, state.bits)
     if write is None:
@@ -356,9 +398,15 @@ def step(word, state):
                 value = value[0] | SIGN, value[1] & ~SIGN
     if word >> 26 == 0 and word & 63 in (35, 38, 42, 43):
         rs, rt = word >> 21 & 31, word >> 16 & 31
-        if rs == rt or pair(rs, rt) in state.equal:
-            value = ZERO
-    updated = assign(state, register, value, copy_source(word, state.bits) if 0 < register < 32 else None)
+        delta = register_delta(state, rs, rt)
+        if delta == 0 or (word & 63 == 35 and delta is not None):
+            value = exact(delta)
+    source = copy_source(word, state.bits) if 0 < register < 32 else None
+    updated = assign(state, register, value, source)
+    if 0 < register < 32:
+        affine = affine_source(word, state, source)
+        if affine is not None:
+            updated = affine_offsets(state, updated, register, *affine)
     if comparison is not None:
         updated = update_state(updated, float_test=comparison)
     return updated
@@ -392,7 +440,10 @@ def possible(word, state):
     left, right = state.bits[rs], state.bits[rt]
     if opcode in (4, 5, 20, 21):
         equal_branch = opcode in (4, 20)
-        if rs == rt or pair(rs, rt) in state.equal or (left == right and constant(left) is not None):
+        displacement = register_delta(state, rs, rt)
+        if displacement is not None:
+            return (equal_branch == (displacement == 0),)
+        if left == right and constant(left) is not None:
             return (equal_branch,)
         if pair(rs, rt) in state.different or (left[0] & right[1]) or (left[1] & right[0]):
             return (not equal_branch,)
@@ -530,6 +581,7 @@ def control_flow_facts(words, switch_edges=()):
                 frozenset(edge for edge in after.equal if all(reg in preserved for reg in edge)),
                 frozenset(edge for edge in after.different if all(reg in preserved for reg in edge)),
                 frozenset(item for item in after.float_exclusions if all(reg in preserved for reg in item[:2])),
+                offsets=frozenset(item for item in after.offsets if all(reg in preserved for reg in item[:2])),
             )),)
         else:
             likely = branch_mode(word)
@@ -554,6 +606,7 @@ def control_flow_facts(words, switch_edges=()):
                 state.float_test if state.float_test == existing.float_test else None,
                 (state.hi[0] & existing.hi[0], state.hi[1] & existing.hi[1]),
                 (state.lo[0] & existing.lo[0], state.lo[1] & existing.lo[1]),
+                state.offsets & existing.offsets,
             )
             if existing != joined:
                 incoming[at] = joined

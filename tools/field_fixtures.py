@@ -62,6 +62,11 @@ class BranchTrace(set):
     def load(self, address, width, value):
         self.loads.append((len(self.events), address, width, value))
 
+    def callback_write(self, edit):
+        if self.origins is not None:
+            address, width, value, *callback = edit
+            self.store_origins[len(self.events)] = WordOrigin("callback-field", (address, width, *callback), value)
+
     def before_integer(self, word, registers, floating=None):
         if self.origins is None:
             return None
@@ -266,7 +271,7 @@ class FieldFixtures:
         if not missing:
             return
         for kind, replacement in replays:
-            if kind == "field" and not field_bytes(replacement).isdisjoint(self.pinned):
+            if kind in ("field", "callback-field") and not field_bytes(replacement).isdisjoint(self.pinned):
                 continue
             for direction in missing:
                 cases = self.from_sources.setdefault(direction, {})
@@ -292,14 +297,8 @@ class FieldFixtures:
         pending = (item for row in zip_longest(*lists) for item in row if item is not None)
         for case, kind, replacement in islice(dict.fromkeys(islice(pending, 384)), 192):
             index, field, loaded, returned, entry = case if follow_up else (case, None, False, None, None)
-            if kind == "field":
-                previous = initial_overrides(field)
-                if field is not None and not previous:
-                    continue
-                if any(earlier[:2] != replacement[:2] and not field_bytes(earlier).isdisjoint(field_bytes(replacement))
-                       for earlier in previous):
-                    continue
-                field = combine_edits(previous, replacement, 2, 5 if explore else 3, explore)
+            if kind in ("field", "callback-field"):
+                field = merge_memory_edit(field, replacement, 5 if explore else 3, explore)
                 if field is None:
                     continue
             elif kind == "return":
@@ -385,13 +384,11 @@ class FieldFixtures:
 
     def follow_up_fields(self, covered):
         """Vary a field while preserving a prior original replay's inputs."""
-        for mode in ("observed-fields", "fields", "derived-fields", "derived-float-fields"):
-            for (index, initial, loaded, returned, entry), added in self.supplemental(covered, limit=96, mode=mode):
-                previous = initial_overrides(initial)
-                if not previous:
-                    yield index, added, loaded, returned, entry
-                elif all(field_bytes(field).isdisjoint(field_bytes(added)) for field in previous):
-                    yield index, (*previous, added), loaded, returned, entry
+        for mode in ("observed-fields", "fields", "derived-fields", "derived-float-fields", "call-fields"):
+            for (index, field, loaded, returned, entry), added in self.supplemental(covered, limit=96, mode=mode):
+                edits = merge_memory_edit(field, added, limit=3)
+                if edits is not None:
+                    yield index, edits, loaded, returned, entry
 
     def follow_up_registers(self, covered):
         for mode in ("returns", "derived-returns", "derived-float-returns"):
@@ -430,24 +427,38 @@ class FieldFixtures:
 
 
 def field_bytes(field):
-    address, width, _ = field
+    address, width = field[:2]
     return {(address + offset) & MASK for offset in range(width)}
 
 
-def initial_overrides(field):
+def memory_edits(field):
     if field is None:
         return ()
-    if isinstance(field[0], tuple):
-        return field
-    return (field,) if len(field) == 3 else ()
+    return field if isinstance(field[0], tuple) else (field,)
 
 
-def callback_override(field, ordinal, arguments):
-    if field is None or isinstance(field[0], tuple) or len(field) not in (4, 5) or field[3] != ordinal:
+def initial_overrides(field):
+    return (edit for edit in memory_edits(field) if len(edit) == 3)
+
+
+def callback_overrides(field, ordinal, arguments):
+    for edit in memory_edits(field):
+        if len(edit) > 3 and edit[3] == ordinal and (len(edit) == 4 or arguments[edit[4]] == edit[0]):
+            yield edit
+
+
+def merge_memory_edit(field, replacement, limit, replace_existing=False):
+    previous = memory_edits(field)
+    for index, earlier in enumerate(previous):
+        if earlier[3:4] != replacement[3:4] or field_bytes(earlier).isdisjoint(field_bytes(replacement)):
+            continue
+        if replace_existing and earlier[:2] == replacement[:2] and earlier != replacement:
+            updated = (*previous[:index], replacement, *previous[index + 1:])
+            return updated[0] if len(updated) == 1 else updated
         return None
-    if len(field) == 5 and arguments[field[4]] != field[0]:
+    if len(previous) >= limit:
         return None
-    return field[:3]
+    return (*previous, replacement) if previous else replacement
 
 
 def register_overrides(edits):

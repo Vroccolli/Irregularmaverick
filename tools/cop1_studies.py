@@ -60,6 +60,10 @@ def has_cop1(word):
     return word >> 26 in (17, 49, 57)
 
 
+def trunc_word(word):
+    return word & 0xFFFF003F == 0x4600000D
+
+
 def fp_branch(word):
     opcode, fmt, rt, _, _ = decode(word)
     return opcode == 17 and fmt == 8 and rt in (0, 1, 2, 3)
@@ -77,7 +81,7 @@ def select_branch(word, values):
     return f"{values[FP_CONDITION]} {condition} 0u", immediate_signed(immediate), rt >= 2
 
 
-def fp_expression(word, values, saved=()):
+def fp_expression(word, values, saved=(), *, saturating_trunc=False):
     _, fmt, ft, fs, _ = decode(word)
     fd, function = word >> 6 & 31, word & 63
     raw_source, raw_target = values[32 + fs], values[32 + ft]
@@ -105,11 +109,12 @@ def fp_expression(word, values, saved=()):
     if function == 7:
         return 32 + fd, f"{raw_source} ^ 0x80000000u"
     if function == 13:
-        return 32 + fd, f"(uint32_t)(int32_t){source}"
+        conversion = f"mhx_trunc_word({source})" if saturating_trunc else f"(uint32_t)(int32_t){source}"
+        return 32 + fd, conversion
     return None
 
 
-def translate_cop1(words, values, saved=()):
+def translate_cop1(words, values, saved=(), *, saturating_trunc=False):
     statements = []
     declarations = []
     used_memory = stored = False
@@ -137,7 +142,7 @@ def translate_cop1(words, values, saved=()):
                 continue
             destination, expr = 32 + register, f"memory->read(memory->context, {address}, 4u)"
         else:
-            operation = fp_expression(word, values, saved)
+            operation = fp_expression(word, values, saved, saturating_trunc=saturating_trunc)
             if not operation:
                 return None
             destination, expr = operation

@@ -12,18 +12,21 @@ from functools import lru_cache
 from pathlib import Path
 
 from branch_facts import control_flow_facts, proven_directions
-from call_control_flow import LOOP_VISITS, local_jump_evidence, local_jump_targets
+from call_control_flow import LOOP_VISITS, local_jump_evidence, local_jump_targets, loop_visit_limit
 from compare_builds import BASE, psp_text
+from cop1_studies import trunc_word
 from coverage_scan import compare_native_calls
 from elf_data import ImageTrials, LoadedData
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, extra_arguments
 from field_fixtures import (
-    BranchTrace, FieldFixtures, callback_override, initial_overrides, register_overrides, repeated_source_trials,
+    BranchTrace, FieldFixtures, callback_overrides, initial_overrides, memory_edits, register_overrides,
+    repeated_source_trials,
 )
 from mapped_text import MappedText
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
 from sparse_code import read_sparse_ranges
+from vfpu_check import check_vfpu
 
 
 def original_at(elf, address, size, calls=None, data_relocations=(), layout=None, jumps=()):
@@ -82,6 +85,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
     direct_calls = {}
     cop1 = {}
     cop1_calls = {}
+    vfpu = {}
     data_pairs = 0
     for batch in batches:
         if (batch["hunter_x_elf_sha256"], batch["powered_up_elf_sha256"]) != PINNED_ELFS:
@@ -150,6 +154,22 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
                 if [table.evidence() for table in switches] != switch_evidence:
                     raise ValueError(f"{address} does not match the recorded switch tables")
             originals[row["symbol"]] = projected_body
+            visit_limit = row.get("loop_visit_limit", LOOP_VISITS)
+            if "loop_visit_limit" in row and (
+                calls is None or type(visit_limit) is not int
+                or not LOOP_VISITS < visit_limit <= loop_visit_limit(call_instruction_profile(projected_body)[0])
+            ):
+                raise ValueError(f"{address} does not match the recorded loop visit limit")
+            saturating_trunc = row.get("cop1_saturating_trunc", False)
+            if "cop1_saturating_trunc" in row and (
+                saturating_trunc is not True or calls is None or not row.get("cop1_call_context")
+                or not any(map(trunc_word, call_instruction_profile(projected_body)[0]))
+            ):
+                raise ValueError(f"{address} does not match the recorded COP1 conversion profile")
+            if row.get("vfpu_leaf"):
+                if calls is not None or row.get("scalar_cop1") or row["kind"] != "new" or data_relocations:
+                    raise ValueError(f"Only address-independent VFPU leaves are supported at {address}")
+                vfpu[row["symbol"]] = original
             if row.get("scalar_cop1"):
                 if calls is not None or row["kind"] != "new":
                     raise ValueError(f"Only reconstructed COP1 leaves are supported at {address}")
@@ -165,7 +185,8 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
                 context = EXTENDED_ARGUMENTS if row.get(EXTENDED_ARGUMENTS) else row.get("call_register_context", False)
                 if row.get(FRAME_POINTER):
                     context = FRAME_POINTER
-                catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context, switches)
+                catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context, switches,
+                                          visit_limit, saturating_trunc, batch["batch"] >= 120)
             source_paths.add(row["source"])
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -174,7 +195,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
     library = ctypes.CDLL(str(library_path))
     for row in functions.values():
         getattr(library, row["symbol"])
-    return library, originals, direct_calls, cop1, cop1_calls, data_pairs, len(functions)
+    return library, originals, direct_calls, cop1, cop1_calls, vfpu, data_pairs, len(functions)
 
 
 WRITE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
@@ -387,7 +408,7 @@ def call_instruction_profile(body):
 
 
 def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call,
-                         floating=None, extra=(), switches=()):
+                         floating=None, extra=(), switches=(), visit_limit=LOOP_VISITS, saturating_trunc=False):
     instructions, loop_targets = call_instruction_profile(body)
     registers = [0] * 34
     registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
@@ -413,7 +434,7 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             if (isinstance(decisions, BranchTrace) and word >> 21 == 0x46000000 >> 21
                     and word & 63 in (50, 60, 62)):
                 decisions.floating_test(word >> 11 & 31, word >> 16 & 31, fpr)
-            condition = execute_cop1(word, registers, fpr, condition, read, write)
+            condition = execute_cop1(word, registers, fpr, condition, read, write, saturating_trunc=saturating_trunc)
         if update is not None:
             decisions.after_integer(update, registers, fpr)
 
@@ -429,7 +450,7 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
     while pc < len(instructions):
         if pc in visits:
             visits[pc] += 1
-            if visits[pc] > LOOP_VISITS:
+            if visits[pc] > visit_limit:
                 raise OutsideLoopProfile()
         instruction = instructions[pc]
         if isinstance(decisions, BranchTrace) and pc in switch_loads:
@@ -707,6 +728,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
     coverage = {}
     for symbol, (address, body, evidence, context, *tables) in direct_calls.items():
         switches = tables[0] if tables else ()
+        visit_limit = tables[1] if len(tables) > 1 else LOOP_VISITS
         initial_tables, destinations, backward = switch_profile(address, switches)
         extended = context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
         saved_registers = (*range(16, 24), 30) if context == FRAME_POINTER else range(16, 24)
@@ -891,9 +913,10 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                         value = fixture_choice(combined_returns, combined, position)
                     ordinal += 1
                     write(0x41000000 + (target & 0xFFFF), 4, value)
-                    replacement = callback_override(field, ordinal - 1, arguments)
-                    if replacement is not None:
-                        write(*replacement)
+                    for replacement in callback_overrides(field, ordinal - 1, arguments):
+                        if trace is not None:
+                            trace.callback_write(replacement)
+                        write(*replacement[:3])
                     changes = mock_changes.get(ordinal - 1, {})
                     if context:
                         outputs = {
@@ -911,7 +934,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             expected_events = []
             baseline = field is None and not loaded and return_override is None and entry is None
             independent = not loaded and return_override is None and entry is None
-            field_count = len(initial_overrides(field))
+            field_count = len(memory_edits(field))
             single = independent and field_count == 1
             pair = independent and field_count == 2
             mixed = field is None and sum((loaded, len(register_overrides(return_override)), len(register_overrides(entry)))) == 1
@@ -924,7 +947,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
                                                 *hooks(expected_events, decisions if trace and directions else None),
-                                                extra=extra, switches=switches)
+                                                extra=extra, switches=switches, visit_limit=visit_limit)
             except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile, OutsideSwitchProfile):
                 continue
             finally:
@@ -1297,7 +1320,7 @@ def rounded_fp32(candidate, exact, *, square_root=False):
     return bits
 
 
-def execute_cop1(word, registers, floating, condition, read, write):
+def execute_cop1(word, registers, floating, condition, read, write, *, saturating_trunc=False):
     opcode = word >> 26
     if opcode in (49, 57):
         base, lane = word >> 21 & 31, word >> 16 & 31
@@ -1366,7 +1389,9 @@ def execute_cop1(word, registers, floating, condition, read, write):
     elif op == 13:
         result = math.trunc(left)
         if not -(1 << 31) <= result < (1 << 31):
-            raise OutsideCop1Profile("Integer conversion outside signed word range")
+            if not saturating_trunc:
+                raise OutsideCop1Profile("Integer conversion outside signed word range")
+            result = min((1 << 31) - 1, max(-(1 << 31), result))
         floating[fd] = result & MASK32
     else:
         raise ValueError(f"Unknown scalar COP1 operation {word:08x}")
@@ -1587,6 +1612,10 @@ def check_cop1_calls(library, bodies, loaded_data=None):
     coverage = {}
     for symbol, (address, body, evidence, context, *tables) in bodies.items():
         switches = tables[0] if tables else ()
+        visit_limit = tables[1] if len(tables) > 1 else LOOP_VISITS
+        saturating_trunc = tables[2] if len(tables) > 2 else False
+        expanded_boundaries = tables[3] if len(tables) > 3 else True
+        boundary_trials = 32 if expanded_boundaries else 16
         initial_tables, destinations, backward = switch_profile(address, switches)
         extended = context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
         saved_registers = (*range(16, 24), 30) if context == FRAME_POINTER else range(16, 24)
@@ -1642,8 +1671,13 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         if branches and any(word >> 21 == 0x46000000 >> 21 and word & 63 in (50, 60, 62)
                             for word in words):
             for boundary in boundary_words:
-                fixtures.extend((0x16273849, 0x1800, i % 4, boundary, 0x3800) for i in range(12))
-                fixtures.extend((0x16273849, 0x1800, boundary, 0x2100, arg) for arg in (0, 1, 0x3800, boundary))
+                arguments = (0, 1, 0x3800, boundary)
+                if expanded_boundaries:
+                    arguments += (4, 8, 0xFF, 0x2100)
+                fixtures.extend((0x16273849, 0x1800, i % 4, boundary, 0x3800)
+                                for i in range(boundary_trials - len(arguments)))
+                fixtures.extend((0x16273849, 0x1800, boundary, 0x2100, arg)
+                                for arg in arguments)
         immediates = {word & 65535 for word in words if word >> 26 in (9, 10, 11, 12, 13, 14)}
         small_constants = tuple(sorted(immediates | {0, 1, 2, 4, 8, 0x10, 0x80, 0xFF, 0xFFFF}))
         integer_fields = (*gpr_pool, *small_constants,
@@ -1732,7 +1766,12 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             saved = tuple((incoming[0] + reg * 0x1010101) & MASK32 for reg in saved_registers)
             alternate = i >= baseline_count
             available_float = alternate_pool if alternate else pool
-            boundary = boundary_words[(i - boundary_start) // 16] if boundary_start <= i < combined_start else None
+            boundary = None
+            sparse_boundary = False
+            if boundary_start <= i < combined_start:
+                group, variant = divmod(i - boundary_start, boundary_trials)
+                boundary = boundary_words[group]
+                sparse_boundary = expanded_boundaries and variant >= boundary_trials // 2
             if boundary is not None:
                 available_float = (boundary, boundary, boundary, *pool)
             fprs = tuple(available_float[(i + lane * 3) % len(available_float)] for lane in range(32))
@@ -1767,8 +1806,11 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                         return (pointer >> (8 * (at & 3))) & 255
                     if switch_start <= i < switch_stop and (i - switch_start) % 2 == 0:
                         return (((i - switch_start) // 2) >> (8 * (at & 3))) & 255
-                    if boundary is not None and (i % 3 or (at >> 2) % 4 != i % 4):
-                        return (boundary >> (8 * (at & 3))) & 255
+                    if boundary is not None:
+                        boundary_field = (fixture_choice((True, False, False, False), i, at >> 2)
+                                          if sparse_boundary else (i % 3 or (at >> 2) % 4 != i % 4))
+                        if boundary_field:
+                            return (boundary >> (8 * (at & 3))) & 255
                     word = pool[i % len(pool)]
                     if i >= len(gpr_pool):
                         key = (((at & ~3) ^ i * 0x9E3779B1) * 0x7FEB352D) & MASK32
@@ -1801,9 +1843,10 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                         position = ordinal if combined % 4 else 0
                         value = fixture_choice(combined_returns, combined, position)
                     write(0x41000000 + (target & 65535), 4, value)
-                    replacement = callback_override(field, ordinal, args)
-                    if replacement is not None:
-                        write(*replacement)
+                    for replacement in callback_overrides(field, ordinal, args):
+                        if trace is not None:
+                            trace.callback_write(replacement)
+                        write(*replacement[:3])
                     integer = {reg: gpr_pool[(i + k + ordinal) % len(gpr_pool)]
                                for k, reg in enumerate(volatile)}
                     integer[2] = value
@@ -1827,7 +1870,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             expected_events = []
             baseline = field is None and not loaded and return_override is None and entry is None
             independent = not loaded and return_override is None and entry is None
-            field_count = len(initial_overrides(field))
+            field_count = len(memory_edits(field))
             single = independent and field_count == 1
             pair = independent and field_count == 2
             mixed = field is None and sum((loaded, len(register_overrides(return_override)), len(register_overrides(entry)))) == 1
@@ -1835,13 +1878,15 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             trace = baseline or single or mixed or pair or case in guided_trials
             follow_change = not baseline and trace and (case in guided_trials or followed_changes < 160)
             followed_changes += follow_change
-            follow_sources = follow_change or (baseline and (combined is not None or i < 12 or i % 13 == 0))
+            follow_sources = follow_change or (baseline and (combined is not None or i < 12 or i % 13 == 0
+                                                            or expanded_boundaries and boundary is not None))
             decisions = BranchTrace(expected_events, fixture_inputs(incoming, extra, fprs), follow_sources) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
                                                 *hooks(expected_events, decisions if trace and required else None),
                                                 floating=(fprs, initial_condition),
-                                                extra=extra, switches=switches)
+                                                extra=extra, switches=switches, visit_limit=visit_limit,
+                                                saturating_trunc=saturating_trunc)
             except (OutsideCop1Profile, OutsideDivisionProfile, OutsideIndirectProfile,
                     OutsideLoopProfile, OutsideSwitchProfile):
                 continue
@@ -1931,15 +1976,16 @@ def main():
     mapped = MappedText(args.hunter_x, args.mapped_text, hunter) if args.mapped_text else None
     loaded_data = LoadedData(args.hunter_x)
     sparse_layouts, sparse_digest = read_sparse_ranges(args.sparse_ranges) if args.sparse_ranges.is_file() else ({}, None)
-    library, originals, direct_calls, cop1, cop1_calls, data_pairs, count = check_integrated_batches(
+    library, originals, direct_calls, cop1, cop1_calls, vfpu, data_pairs, count = check_integrated_batches(
         args, hunter, powered, batches, mapped, sparse_layouts, sparse_digest,
     )
     cases = check_literal_packets(library, originals)
     leaf_cases, branch_results = check_new_leaves(
         library, {symbol: body for symbol, body in originals.items()
-                  if symbol not in direct_calls and symbol not in cop1 and symbol not in cop1_calls},
+                  if symbol not in direct_calls and symbol not in cop1 and symbol not in cop1_calls and symbol not in vfpu},
     )
     fp_cases, fp_gaps = check_cop1(library, cop1)
+    vfpu_cases = check_vfpu(library, vfpu)
     (call_cases, call_gaps), (fp_call_cases, fp_call_gaps) = compare_native_calls(
         library, direct_calls, cop1_calls, loaded_data,
     )
@@ -1956,8 +2002,8 @@ def main():
         version = subprocess.check_output([args.cc, "--version"], text=True).splitlines()[0]
         wrappers = (*direct_calls.values(), *cop1_calls.values())
         indirect_counts = [sum("target_register" in site for site in evidence)
-                           for _, _, evidence, _, _ in wrappers]
-        switches = [table for _, _, _, _, tables in wrappers for table in tables]
+                           for _, _, evidence, *_ in wrappers]
+        switches = [table for _, _, _, _, tables, *_ in wrappers for table in tables]
         result = {
             "through_batch": args.through,
             "functions_linked": count,
@@ -1968,11 +2014,13 @@ def main():
             "direct_call_functions_compared": len(direct_calls),
             "direct_call_behavior_cases": call_cases,
             "conditional_direct_call_functions": sum(bool(branch_fixture_values(body)[0])
-                                                     for _, body, _, _, _ in direct_calls.values()),
+                                                     for _, body, *_ in direct_calls.values()),
             "cop1_functions_compared": len(cop1),
             "cop1_behavior_cases": fp_cases,
             "cop1_call_functions_compared": len(cop1_calls),
             "cop1_call_behavior_cases": fp_call_cases,
+            "vfpu_functions_compared": len(vfpu),
+            "vfpu_behavior_cases": vfpu_cases,
             "indirect_call_functions_compared": sum(count > 0 for count in indirect_counts),
             "indirect_call_sites_verified": sum(indirect_counts),
             "local_switch_tables_verified": len(switches),
@@ -1992,7 +2040,7 @@ def main():
     print(f"PASS: {count} pinned C studies linked; {cases} packet and {leaf_cases} leaf behavior cases; "
           f"required directions checked for every branch in {complete_branches}/{len(branch_results)} functions; "
           f"{call_cases} integer call comparisons; {fp_cases} COP1 leaf and {fp_call_cases} COP1 call comparisons; "
-          f"{data_pairs} data relocation pairs")
+          f"{vfpu_cases} VFPU leaf comparisons; {data_pairs} data relocation pairs")
 
 
 if __name__ == "__main__":

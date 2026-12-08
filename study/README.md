@@ -84,11 +84,14 @@ game. Download the HTML and open it locally to inspect and filter the map.
   Each new case runs through the original PSP instructions and compiled C.
   A callback fixture can write through an observed pointer argument to a
   field read by its caller. The checker excludes the caller's saved
-  register and return-address slots from those fixture writes.
+  register and return-address slots from those fixture writes. A replay can
+  keep independent writes made before execution and at specific callbacks.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
   within the supported binary32 domain.
+  Known register differences are calculated modulo 2³², including when a
+  pointer addition wraps. A callback clears facts about volatile registers.
   An outcome proved fixed by those facts requires a matching fixture.
   A fixture that contradicts a proof fails the check.
   When analysis covers all paths in the modeled function, it can establish
@@ -112,6 +115,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   used by the epilogue reached on that fixture.
   The checker also supports stack allocation after setup instructions that
   do not use the stack pointer and a return-value move after register loads.
+  Integer and COP1 registers can be restored in the same epilogue. A save
+  can run in the first branch's delay slot when that slot executes on both
+  outcomes.
 - **Local jumps.** The checker verifies each direct jump's original
   relocation and target inside the function's owned instruction ranges.
   The C executes the PSP delay instruction before transferring control,
@@ -133,8 +139,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
 - **Loops inside framed callers.** The checker interprets backward branches
   from the original PSP words. It compares all repeated calls and memory
   events in execution order and requires the recorded branch outcomes.
-  Fixtures can visit each loop header up to 32 times. The C aborts if it
-  exceeds that bound during a comparison.
+  Fixtures normally allow 32 visits to each loop header. For counted loops
+  or a literal test on the index after loop exit, the manifest can record a
+  larger limit, including repeated entries to a nested loop. The C aborts
+  if it exceeds the recorded limit during a comparison.
 - **Framed leaves.** The same frame comparison covers routines that
   reserve space on the PSP stack and make no nested calls. It checks
   stack reads and writes, the return value, and restoration of the
@@ -164,8 +172,21 @@ game. Download the HTML and open it locally to inspect and filter the map.
   returns independently when the initial cases leave a call path uncovered.
   Floating comparisons also use binary32 values around the signed and
   unsigned 32-bit conversion boundaries.
+  Batch 120 adds fixtures that put those boundary values in selected
+  fields. Earlier batches retain the fixture sequence used for their
+  original integration checks.
+  A manifest can enable signed saturation for finite `trunc.w.s` inputs
+  beyond the signed word range. Those comparisons use the PSP's nontrapping
+  conversion result. [PPSSPP scalar COP1 interpreter](https://github.com/hrydgard/ppsspp/blob/v1.17.1/Core/MIPS/MIPSInt.cpp#L823)
   Further fixtures vary finite binary32 inputs using the operands observed
   at a comparison in the original executable.
+- **VFPU leaves.** The checker decodes the original scalar and quad
+  transfers, dot products, matrix products, and matrix-vector transforms.
+  Fixtures use the default VFPU prefixes, aligned accesses, and small
+  operands whose products and sums are exact in binary32. They compare
+  access order and stored words, including overlapping input and output
+  buffers. Routines that return through COP1 also compare the FPR 0 value.
+  [PSP hardware matrix test results](https://raw.githubusercontent.com/hrydgard/pspautotests/master/tests/cpu/vfpu/matrix.expected)
 - **Relocated addresses.** Some direct-call routines construct data addresses
   from HI16 and LO16 instructions, including one high operand shared by
   multiple low operands. The checker resolves each pair using
@@ -223,7 +244,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 119 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 120 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

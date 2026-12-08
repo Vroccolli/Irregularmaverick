@@ -1,6 +1,8 @@
 """Reconstruct fixed-frame PSP callers with shared branch targets."""
 
 from functools import cache
+from math import prod
+from branch_facts import branch_mode
 from compare_builds import BASE
 from cop1_studies import FP_CONDITION, any_branch, select_branch, translate_cop1
 from hilo_studies import HI, LO, has_hilo, hilo_operation
@@ -8,6 +10,66 @@ from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branc
 
 
 LOOP_VISITS = 32
+MAX_COUNTED_VISITS = 1024
+FRAME_GPRS = {*range(16, 24), 30, 31}
+
+
+def post_loop_threshold(words, head, branch, condition):
+    """Find a literal comparison of the incremented index after loop exit."""
+    if branch + 2 >= len(words):
+        return 0
+    comparison = words[branch + 2]
+    index = comparison >> 21 & 31
+    if comparison >> 26 not in (10, 11) or not index:
+        return 0
+    increment = 0x24000001 | (index << 21) | (index << 16)
+    if increment not in words[head:branch]:
+        return 0
+    compares_index = any(
+        word >> 26 == 0 and word & 0x7FF in (42, 43)
+        and word >> 11 & 31 == condition and word >> 21 & 31 == index
+        for word in words[max(head, branch - 4):branch]
+    )
+    return comparison & 65535 if compares_index else 0
+
+
+@cache
+def loop_visit_limit(words):
+    """Use larger fixture limits for explicit small counted loops."""
+    loops = {}
+    for pc, branch in enumerate(words):
+        if branch >> 26 not in (5, 21):
+            continue
+        rs, rt = branch >> 21 & 31, branch >> 16 & 31
+        head = pc + 1 + immediate_signed(branch & 65535)
+        if not 0 <= head < pc or bool(rs) == bool(rt):
+            continue
+        counter = rs or rt
+        near_branch = words[max(head, pc - 4):pc]
+        counts = [word & 65535 for word in near_branch
+                  if word >> 26 in (10, 11) and word >> 16 & 31 == counter]
+        decrement = 0x2400FFFF | (counter << 21) | (counter << 16)
+        if decrement in near_branch:
+            counts.extend(word & 65535 for word in words[max(0, head - 12):head]
+                          if word >> 16 in (0x2400 | counter, 0x3400 | counter))
+        counts.append(post_loop_threshold(words, head, pc, counter))
+        bound = max((value for value in counts if 0 < value <= MAX_COUNTED_VISITS), default=0)
+        if bound:
+            loops[head, pc] = bound
+    visits = [prod(bound for (start, end), bound in loops.items() if start <= head and pc <= end)
+              for head, pc in loops]
+    return max(LOOP_VISITS, 1 + min(max(visits, default=0), MAX_COUNTED_VISITS))
+
+
+def frame_register(word, load):
+    opcode, base, register = word >> 26, word >> 21 & 31, word >> 16 & 31
+    if base != 29:
+        return None
+    if opcode == (35 if load else 43) and register in FRAME_GPRS:
+        return register
+    if opcode == (49 if load else 57) and register >= 20:
+        return register + 32
+    return None
 
 
 def local_jump_targets(words, address):
@@ -37,10 +99,21 @@ def frame_allocation(words, frame):
     return None
 
 
-def return_value_move(word):
+def return_value_setup(word):
+    if word >> 16 in (0x2402, 0x3402, 0x3C02):
+        return True
     rs, rt = word >> 21 & 31, word >> 16 & 31
     return (word >> 26 == 0 and word & 0xFFFF in (0x1021, 0x1025)
             and not (rs and rt) and (rs or rt) in (*range(16), 24, 25))
+
+
+def return_stack_release(words, pc):
+    """Find a stack release in the return delay slot or just before the return."""
+    if words[pc + 1] >> 16 == 0x27BD:
+        return pc + 1
+    if pc and words[pc + 1] == 0 and words[pc - 1] >> 16 == 0x27BD:
+        return pc - 1
+    return None
 
 
 def frame_epilogues(words, frame, restores):
@@ -49,24 +122,28 @@ def frame_epilogues(words, frame, restores):
     for pc, word in enumerate(words):
         if word != 0x03E00008:
             continue
-        move = pc - 1 if frame and pc and return_value_move(words[pc - 1]) else None
-        load_end = move if move is not None else pc
+        if pc + 1 >= len(words):
+            return None
+        release = return_stack_release(words, pc) if frame else None
+        if frame and (release is None or words[release] != (0x27BD0000 | frame)):
+            return None
+        before_release = min(pc, release) if release is not None else pc
+        setup = before_release - 1 if frame and before_release and return_value_setup(words[before_release - 1]) else None
+        load_end = setup if setup is not None else before_release
         start = load_end - len(restores)
-        if start < bool(frame) or pc + 1 >= len(words) or (frame and words[pc + 1] != (0x27BD0000 | frame)):
+        if start < bool(frame):
             return None
-        loads = words[start:load_end]
-        if any(word >> 21 != 0x8FBD0000 >> 21 for word in loads):
+        restored = [(frame_register(word, load=True), word & 65535) for word in words[start:load_end]]
+        if None in dict(restored) or dict(restored) != dict(restores) or start in interiors:
             return None
-        restored = [(word >> 16 & 31, word & 65535) for word in loads]
-        if dict(restored) != dict(restores) or start in interiors:
-            return None
-        epilogues[start] = restored, move
+        epilogues[start] = restored, setup
         interiors.update(range(start + 1, pc + 2))
     return epilogues, interiors
 
 
 def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
-                      constant_branch, relocated_target, volatile, extended=False, switch_tables=()):
+                      constant_branch, relocated_target, volatile, extended=False, switch_tables=(),
+                      visit_limit=LOOP_VISITS, saturating_trunc=False):
     words, frame, saves, restores, restore_start, calls = decoded
     allocation = frame_allocation(words, frame) if frame else None
     if frame and allocation is None:
@@ -76,19 +153,21 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     scope_end = len(words) - 1 if jumps or words[-2] != 0x03E00008 else restore_start
     branch_match = any_branch if floating else is_branch
     branch_decode = select_branch if floating else branch_condition
-    translate = translate_cop1 if floating else translate_run
     branches = {pc: pc + 1 + immediate_signed(words[pc] & 65535)
                 for pc in range(entry, scope_end + 1) if branch_match(words[pc])}
     switches = {table.word: sorted({(target - address) // 4 for target in table.targets})
                 for table in switch_tables}
     last_save = max(saves, default=entry - 1)
-    if branches and last_save >= min(branches):
-        return None
+    delayed_save = None
+    if branches and last_save >= (first_branch := min(branches)):
+        if last_save != first_branch + 1 or branch_mode(words[first_branch]) is not False:
+            return None
+        delayed_save = last_save
     exits = frame_epilogues(words, frame, restores)
     if exits is None:
         return None
     epilogues, interiors = exits
-    controls = set(saves) | set(calls) | branches.keys() | switches.keys() | jumps.keys()
+    controls = (saves.keys() - {delayed_save}) | set(calls) | branches.keys() | switches.keys() | jumps.keys()
     delays = {pc + 1 for pc in (*calls, *branches, *switches, *jumps)}
     protected = delays | interiors
     targets = set(branches.values()) | set(jumps.values()) | {target for destinations in switches.values() for target in destinations}
@@ -100,7 +179,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             or any(delay > scope_end and delay not in interiors for delay in delays)
             or any(pc + 2 in interiors for pc in (*calls, *branches))):
         return None
-    saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg != 31}
+    saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg < 31}
     slots = {slot for _, slot in restores}
     if not frame and any(not valid_stack_access(words[pc + 1], frame, slots) for pc in epilogues):
         return None
@@ -147,7 +226,9 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         values = {reg: names[reg] for reg in available}
         if has_hilo(words[pc]):
             return hilo_operation(words[pc], pc, values, saved)
-        run = translate([(pc + 1, words[pc])], values, saved)
+        code = [(pc + 1, words[pc])]
+        run = (translate_cop1(code, values, saved, saturating_trunc=saturating_trunc) if floating
+               else translate_run(code, values, saved))
         if not run:
             return None
         emitted, declarations, _, _ = run
@@ -216,6 +297,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     statements.extend(f"uint32_t visits_{target} = 0u;" for target in sorted(loop_heads))
 
     def instruction(pc, available, out):
+        if pc in saves and saves[pc][0] in modified:
+            return False
         decoded_op = operation(pc, available)
         if decoded_op is None:
             return False
@@ -232,16 +315,17 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         if pc in labels:
             statements.append(f"block_{pc}: ;")
         if pc in loop_heads:
-            statements.append(f"if (++visits_{pc} > {LOOP_VISITS}u) abort();")
+            statements.append(f"if (++visits_{pc} > {visit_limit}u) abort();")
         if pc == allocation:
             continue
         if pc in epilogues:
-            restored, move = epilogues[pc]
+            restored, setup = epilogues[pc]
             if not frame and not instruction(pc + 1, available, statements):
                 return None
-            statements.extend(f"(void)memory->read(memory->context, sp + {slot}u, 4u);"
-                              for _, slot in restored)
-            if move is not None and not instruction(move, available, statements):
+            for reg, slot in restored:
+                destination = f"fpr[{reg - 32}] = " if reg >= 32 else "(void)"
+                statements.append(f"{destination}memory->read(memory->context, sp + {slot}u, 4u);")
+            if setup is not None and not instruction(setup, available, statements):
                 return None
             if 2 not in available:
                 return None
