@@ -11,13 +11,13 @@ from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
-from branch_facts import proven_directions
+from branch_facts import control_flow_facts, proven_directions
 from call_control_flow import LOOP_VISITS, local_jump_evidence, local_jump_targets
 from compare_builds import BASE, psp_text
 from coverage_scan import compare_native_calls
 from elf_data import ImageTrials, LoadedData
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, extra_arguments
-from field_fixtures import BranchTrace, FieldFixtures, initial_overrides, register_overrides
+from field_fixtures import BranchTrace, FieldFixtures, callback_override, initial_overrides, register_overrides
 from mapped_text import MappedText
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
@@ -402,6 +402,9 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             trace_integer_test(word, registers, decisions.test_registers)
             if decisions.origins is not None:
                 update = decisions.before_integer(word, registers, fpr)
+            if word >> 21 == 0xAFA00000 >> 21 and word >> 16 & 31 in (*range(16, 24), 30, 31):
+                displacement = struct.unpack("<h", struct.pack("<H", word & 65535))[0]
+                decisions.saved_slots.update((registers[29] + displacement + i) & MASK32 for i in range(4))
         if fpr is None:
             execute_integer(word, registers, read, write)
         else:
@@ -523,11 +526,11 @@ INDIRECT_WITNESSES = (0x08804000, 0x08804020, 0x08804040, 0x08804060)
 
 
 class CallCoverage:
-    def __init__(self, address, records, cyclic=False):
+    def __init__(self, address, records, cyclic=False, reachable=None):
         self.address = address
         self.sites = {
             address + 4 * (site["word"] + 2): int(site["target"], 16) if "target" in site else None
-            for site in records
+            for site in records if reachable is None or site["word"] in reachable or "target_register" in site
         }
         self.targets = {link: set() for link in self.sites}
         self.indirect = any(target is None for target in self.sites.values())
@@ -716,11 +719,13 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         branches, seeds = branch_fixture_values(body)
         instructions, loop_targets = call_instruction_profile(body)
         jumps = local_jump_targets(instructions, address)
-        proofs = proven_directions(instructions, known_jump_edges(address, switches, jumps))
+        proofs, reachable = control_flow_facts(instructions, known_jump_edges(address, switches, jumps))
         directions = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}
+        if reachable is not None:
+            directions = {outcome for outcome in directions if outcome[0] in reachable}
         seen_branches = set()
         cyclic = backward or bool(loop_targets) or any(target <= pc for pc, target in jumps.items())
-        call_coverage = CallCoverage(address, evidence, cyclic=cyclic)
+        call_coverage = CallCoverage(address, evidence, cyclic=cyclic, reachable=reachable)
         tested = 0
         cases = [(*fixture, None, (), False) for fixture in fixtures]
         cases.extend((fixtures[0][0], 0x210000, 0x08402588, result, None, fields, False)
@@ -768,6 +773,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                                             predicates=True)
         after_pair = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
         after_source = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
+        after_near = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
         guided_trials = set()
         followed_changes = 0
         image_fixtures = ImageTrials(loaded_data)
@@ -805,10 +811,14 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             yield from ((index, None, False, None, None) for index in range(combined_start, len(cases)))
             yield from field_fixtures.prioritized_trials(seen_branches, nearest=True)
             yield from predicates.prioritized_trials(seen_branches, nearest=True)
-            for case in field_fixtures.source_trials(seen_branches, call_coverage.pending_indirect_links()):
-                guided_trials.add(case)
-                yield case
-            yield from after_source.source_trials(seen_branches, call_coverage.pending_indirect_links(), follow_up=True)
+            for recent in (False, True):
+                for case in field_fixtures.source_trials(seen_branches, call_coverage.pending_indirect_links(), recent=recent):
+                    guided_trials.add(case)
+                    yield case
+            for source_stage in (after_source, after_near):
+                for recent in (False, True):
+                    yield from source_stage.source_trials(seen_branches, call_coverage.pending_indirect_links(),
+                                                          follow_up=True, recent=recent)
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
@@ -816,8 +826,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             mock_changes = mock_register_changes(return_override)
             extra = extra_arguments(inputs, index) if extended else ()
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in saved_registers)
-            if entry is not None:
-                register, value = entry
+            for register, value in register_overrides(entry):
                 if register < 8:
                     inputs = replace_fixture_word(inputs, ENTRY_REGISTERS.index(register), value)
                 else:
@@ -873,8 +882,9 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                         value = fixture_choice(combined_returns, combined, position)
                     ordinal += 1
                     write(0x41000000 + (target & 0xFFFF), 4, value)
-                    if field is not None and len(field) == 4 and field[3] == ordinal - 1:
-                        write(*field[:3])
+                    replacement = callback_override(field, ordinal - 1, arguments)
+                    if replacement is not None:
+                        write(*replacement)
                     changes = mock_changes.get(ordinal - 1, {})
                     if context:
                         outputs = {
@@ -895,12 +905,12 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             field_count = len(initial_overrides(field))
             single = independent and field_count == 1
             pair = independent and field_count == 2
-            mixed = field is None and sum((loaded, len(register_overrides(return_override)), entry is not None)) == 1
+            mixed = field is None and sum((loaded, len(register_overrides(return_override)), len(register_overrides(entry)))) == 1
             trace = baseline or single or mixed or pair
             case = index, field, loaded, return_override, entry
-            follow_change = not baseline and trace and (case in guided_trials or followed_changes < 96)
+            follow_change = not baseline and trace and (case in guided_trials or followed_changes < 160)
             followed_changes += follow_change
-            follow_sources = follow_change or (baseline and (combined is not None or index < 12))
+            follow_sources = follow_change or (baseline and (combined is not None or index < 12 or index % 13 == 0))
             decisions = BranchTrace(expected_events, fixture_inputs(inputs, extra), follow_sources) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
@@ -911,7 +921,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             finally:
                 if baseline:
                     image_fixtures.observe(index, expected_events)
-            verify_branch_proofs(symbol, proofs, decisions)
+            verify_branch_proofs(symbol, proofs, decisions, reachable)
             if baseline:
                 field_fixtures.observe(index, decisions, seen_branches)
                 if decisions.predicates:
@@ -921,10 +931,10 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             if baseline and follow_sources:
                 field_fixtures.observe_indirect_sources(index, decisions, call_coverage.pending_indirect_links(),
                                                         INDIRECT_WITNESSES)
-            if follow_change and has_new_coverage:
-                after_source.observe(case, decisions, seen_branches | decisions)
-                after_source.observe_indirect_sources(case, decisions, call_coverage.pending_indirect_links(),
-                                                      INDIRECT_WITNESSES)
+            if follow_change and (decisions.source_replays or decisions.indirect_origins):
+                replay_group = after_source if has_new_coverage else after_near
+                replay_group.observe(case, decisions, seen_branches | decisions)
+                replay_group.observe_indirect_sources(case, decisions, call_coverage.pending_indirect_links(), INDIRECT_WITNESSES)
             if single and has_new_coverage:
                 follow_up.observe((index, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if mixed and has_new_coverage:
@@ -1059,8 +1069,10 @@ def required_branch_directions(original, branches, proofs=None):
     return directions
 
 
-def verify_branch_proofs(symbol, proofs, decisions):
+def verify_branch_proofs(symbol, proofs, decisions, reachable=None):
     for pc, outcome in decisions:
+        if reachable is not None and pc not in reachable:
+            raise ValueError(f"{symbol} reached original control at +0x{pc * 4:x} that was proved unreachable")
         if isinstance(outcome, bool) and pc in proofs and outcome != proofs[pc]:
             raise ValueError(f"{symbol} contradicted its static branch proof at +0x{pc * 4:x}")
 
@@ -1578,10 +1590,12 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
         jumps = local_jump_targets(words, address)
-        proofs = proven_directions(tuple(words), known_jump_edges(address, switches, jumps)) if branches else {}
+        proofs, reachable = control_flow_facts(tuple(words), known_jump_edges(address, switches, jumps))
         required = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}
+        if reachable is not None:
+            required = {outcome for outcome in required if outcome[0] in reachable}
         cyclic = backward or bool(call_instruction_profile(body)[1]) or any(target <= pc for pc, target in jumps.items())
-        call_coverage = CallCoverage(address, evidence, cyclic=cyclic)
+        call_coverage = CallCoverage(address, evidence, cyclic=cyclic, reachable=reachable)
         seen_branches = set()
         if library is not None:
             function = getattr(library, symbol)
@@ -1642,6 +1656,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                                             predicates=True)
         after_pair = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
         after_source = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
+        after_near = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
         guided_trials = set()
         followed_changes = 0
         image_fixtures = ImageTrials(loaded_data)
@@ -1682,10 +1697,14 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             yield from field_fixtures.floating_trials(seen_branches)
             yield from follow_up.follow_up_fields(seen_branches)
             yield from mixed_inputs.follow_up_registers(seen_branches)
-            for case in field_fixtures.source_trials(seen_branches, call_coverage.pending_indirect_links()):
-                guided_trials.add(case)
-                yield case
-            yield from after_source.source_trials(seen_branches, call_coverage.pending_indirect_links(), follow_up=True)
+            for recent in (False, True):
+                for case in field_fixtures.source_trials(seen_branches, call_coverage.pending_indirect_links(), recent=recent):
+                    guided_trials.add(case)
+                    yield case
+            for source_stage in (after_source, after_near):
+                for recent in (False, True):
+                    yield from source_stage.source_trials(seen_branches, call_coverage.pending_indirect_links(),
+                                                          follow_up=True, recent=recent)
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
@@ -1705,8 +1724,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             fprs = tuple(available_float[(i + lane * 3) % len(available_float)] for lane in range(32))
             if combined is not None:
                 fprs = tuple(fixture_choice(alternate_pool, combined, lane) for lane in range(32))
-            if entry is not None:
-                register, value = entry
+            for register, value in register_overrides(entry):
                 if register >= 32:
                     fprs = replace_fixture_word(fprs, register - 32, value)
                 elif register < 8:
@@ -1769,8 +1787,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                         position = ordinal if combined % 4 else 0
                         value = fixture_choice(combined_returns, combined, position)
                     write(0x41000000 + (target & 65535), 4, value)
-                    if field is not None and len(field) == 4 and field[3] == ordinal:
-                        write(*field[:3])
+                    replacement = callback_override(field, ordinal, args)
+                    if replacement is not None:
+                        write(*replacement)
                     integer = {reg: gpr_pool[(i + k + ordinal) % len(gpr_pool)]
                                for k, reg in enumerate(volatile)}
                     integer[2] = value
@@ -1797,12 +1816,12 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             field_count = len(initial_overrides(field))
             single = independent and field_count == 1
             pair = independent and field_count == 2
-            mixed = field is None and sum((loaded, len(register_overrides(return_override)), entry is not None)) == 1
+            mixed = field is None and sum((loaded, len(register_overrides(return_override)), len(register_overrides(entry)))) == 1
             trace = baseline or single or mixed or pair
             case = i, field, loaded, return_override, entry
-            follow_change = not baseline and trace and (case in guided_trials or followed_changes < 96)
+            follow_change = not baseline and trace and (case in guided_trials or followed_changes < 160)
             followed_changes += follow_change
-            follow_sources = follow_change or (baseline and (combined is not None or i < 12))
+            follow_sources = follow_change or (baseline and (combined is not None or i < 12 or i % 13 == 0))
             decisions = BranchTrace(expected_events, fixture_inputs(incoming, extra, fprs), follow_sources) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
@@ -1815,7 +1834,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             finally:
                 if baseline:
                     image_fixtures.observe(i, expected_events)
-            verify_branch_proofs(symbol, proofs, decisions)
+            verify_branch_proofs(symbol, proofs, decisions, reachable)
             if baseline:
                 field_fixtures.observe(i, decisions, seen_branches)
                 if decisions.predicates:
@@ -1824,10 +1843,10 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             if baseline and follow_sources:
                 field_fixtures.observe_indirect_sources(i, decisions, call_coverage.pending_indirect_links(),
                                                         INDIRECT_WITNESSES)
-            if follow_change and has_new_coverage:
-                after_source.observe(case, decisions, seen_branches | decisions)
-                after_source.observe_indirect_sources(case, decisions, call_coverage.pending_indirect_links(),
-                                                      INDIRECT_WITNESSES)
+            if follow_change and (decisions.source_replays or decisions.indirect_origins):
+                replay_group = after_source if has_new_coverage else after_near
+                replay_group.observe(case, decisions, seen_branches | decisions)
+                replay_group.observe_indirect_sources(case, decisions, call_coverage.pending_indirect_links(), INDIRECT_WITNESSES)
             if single and has_new_coverage:
                 follow_up.observe((i, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if mixed and has_new_coverage:

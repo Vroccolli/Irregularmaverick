@@ -78,12 +78,19 @@ game. Download the HTML and open it locally to inspect and filter the map.
   entry registers, memory reads, or mock returns. It uses those inputs to
   build additional cases for branch outcomes and indirect call targets.
   Each new case runs through the original PSP instructions and compiled C.
+  A callback fixture can write through an observed pointer argument to a
+  field read by its caller. The checker excludes the caller's saved
+  register and return-address slots from those fixture writes.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
   within the supported binary32 domain.
   An outcome proved fixed by those facts requires a matching fixture.
   A fixture that contradicts a proof fails the check.
+  When analysis covers all paths in the modeled function, it can establish
+  that a branch, local jump, or direct call is unreachable. The checker
+  still verifies the original bytes and relocation evidence for those sites
+  and fails if a supported fixture reaches one of them.
   Functions with shared forward branch targets can use labeled C blocks so
   multiple paths share the same continuation. The translator checks that
   every modeled register read has a value on all incoming paths and emits
@@ -92,6 +99,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   the assembler temporary register and the HI and LO results of
   signed and unsigned multiply and divide. Integer division fixtures use
   nonzero divisors and signed quotients in range.
+  Branch proofs use the range of an unsigned remainder when the original
+  instructions constrain the divisor.
   [MIPS32 instruction set manual](https://pages.hmc.edu/harris/class/e155/11/MIPS32InstructionSet.pdf)
 - **Multiple returns.** A routine can return through more than one
   epilogue. Each epilogue must restore the same saved registers from the
@@ -209,7 +218,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 117 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 118 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

@@ -24,6 +24,7 @@ class BranchTrace(set):
         self.predicate_origins = {}
         self.source_replays = {}
         self.indirect_origins = []
+        self.saved_slots = set()
         self.returns = []
         self.loads = []
         self.floating_comparison = None
@@ -174,6 +175,7 @@ class FieldFixtures:
             loaded_fields = {}
             call_fields = {}
             if operands is not None:
+                call_args = [event[4] for event in prefix if event[0] == "call"]
                 for end, address, width, value in reversed(trace.loads):
                     if end > offset:
                         continue
@@ -184,6 +186,12 @@ class FieldFixtures:
                     signed = ((value ^ sign) - sign) & MASK
                     compared = value in operands[:2] or signed in operands[:2]
                     last_write = max(written.get(at, 0) for at in touched)
+                    if compared and touched.isdisjoint(trace.saved_slots):
+                        for completed, ordinal, _ in reversed(trace.returns):
+                            if last_write <= completed < end and ordinal < len(call_args) and address in call_args[ordinal]:
+                                pointer = call_args[ordinal].index(address)
+                                call_fields.setdefault((ordinal, address, width, pointer), value)
+                                break
                     if last_write:
                         if compared and self.writable is not None and self.writable(address, width):
                             for completed, ordinal, _ in reversed(trace.returns):
@@ -206,8 +214,7 @@ class FieldFixtures:
                     self.nearest[direction] = distance, seed
 
     def record_source_trials(self, case, events, missing, replays):
-        directions = [direction for direction in missing if len(self.from_sources.get(direction, ())) < 32]
-        if not directions:
+        if not missing:
             return
         written = {((address + index) & MASK) for kind, address, *detail in events if kind == "write"
                    for index in range(detail[0])}
@@ -216,10 +223,14 @@ class FieldFixtures:
                 touched = field_bytes(replacement)
                 if not (touched.isdisjoint(written) and touched.isdisjoint(self.pinned)):
                     continue
-            for direction in directions:
+            for direction in missing:
                 cases = self.from_sources.setdefault(direction, {})
-                if len(cases) < 32:
-                    cases[case, kind, replacement] = None
+                witness = case, kind, replacement
+                if witness not in cases:
+                    if len(cases) == 64:
+                        # Keep the first seeds and a rolling window of later paths.
+                        del cases[next(islice(cases, 32, None))]
+                    cases[witness] = None
 
     def observe_indirect_sources(self, case, trace, pending_links, targets):
         for link, observed, offset, origin in trace.indirect_origins:
@@ -229,9 +240,10 @@ class FieldFixtures:
             self.record_source_trials(case, trace.events[:offset], ((link, None),),
                                       (replay for replay in replays if replay is not None))
 
-    def source_trials(self, covered, pending_links=(), follow_up=False):
+    def source_trials(self, covered, pending_links=(), follow_up=False, recent=False):
         directions = (*sorted(self.required - covered), *((link, None) for link in pending_links))
-        lists = (tuple(self.from_sources.get(direction, ())) for direction in directions)
+        lists = (tuple(self.from_sources.get(direction, ()))[32:][::-1] if recent
+                 else tuple(self.from_sources.get(direction, ()))[:32] for direction in directions)
         pending = (item for row in zip_longest(*lists) for item in row if item is not None)
         for case, kind, replacement in islice(dict.fromkeys(islice(pending, 384)), 192):
             index, field, loaded, returned, entry = case if follow_up else (case, None, False, None, None)
@@ -247,10 +259,11 @@ class FieldFixtures:
                 if len(previous) >= 2 or any(edit[:2] == replacement[:2] for edit in previous):
                     continue
                 returned = (*previous, replacement) if previous else replacement
-            elif entry is not None:
-                continue
             else:
-                entry = replacement
+                previous = register_overrides(entry)
+                if len(previous) >= 2 or any(edit[0] == replacement[0] for edit in previous):
+                    continue
+                entry = (*previous, replacement) if previous else replacement
             yield index, field, loaded, returned, entry
 
     def supplemental(self, covered, limit=192, mode="fields", nearest=False):
@@ -308,11 +321,11 @@ class FieldFixtures:
                             for word in float_mutations(operands, value):
                                 yield case, (reg, word)
                 elif mode == "call-fields":
-                    for (ordinal, address, width), old in call_fields:
+                    for (ordinal, address, width, *pointer), old in call_fields:
                         mask = (1 << (width * 8)) - 1
                         for value in dict.fromkeys(word & mask for word in hints):
                             if value != old:
-                                yield case, (address, width, value, ordinal)
+                                yield case, (address, width, value, ordinal, *pointer)
                 else:
                     fields, words = (input_fields, hints) if mode == "observed-fields" else (reads, values)
                     for value in words:
@@ -344,8 +357,11 @@ class FieldFixtures:
                     yield index, initial, loaded, (*previous, override), entry
         for mode in ("entry", "derived-entry", "derived-float-entry"):
             for (index, initial, loaded, returned, entry), override in self.supplemental(covered, limit=96, mode=mode):
-                if entry is None:
+                previous = register_overrides(entry)
+                if not previous:
                     yield index, initial, loaded, returned, override
+                elif all(edit[0] != override[0] for edit in previous):
+                    yield index, initial, loaded, returned, (*previous, override)
 
     def prioritized_trials(self, covered, nearest=False):
         for mode in ("observed-fields", "fields", "derived-fields", "call-fields"):
@@ -373,9 +389,17 @@ def field_bytes(field):
 
 
 def initial_overrides(field):
-    if field is None or len(field) == 4:
+    if field is None or len(field) in (4, 5):
         return ()
     return field if isinstance(field[0], tuple) else (field,)
+
+
+def callback_override(field, ordinal, arguments):
+    if field is None or len(field) not in (4, 5) or field[3] != ordinal:
+        return None
+    if len(field) == 5 and arguments[field[4]] != field[0]:
+        return None
+    return field[:3]
 
 
 def register_overrides(edits):
