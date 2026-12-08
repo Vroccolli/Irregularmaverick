@@ -65,6 +65,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   in C.
   When an input field opens a new path, the checker can keep that change
   and vary a second field without overlapping the first field's bytes.
+  Follow-up cases can also preserve one of the tested register or memory
+  changes while varying a different input.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
@@ -87,6 +89,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
 - **Local switch tables.** The checker verifies the bounds check and
   table load in the original PSP instructions. It resolves every table
   entry from the executable's read-only data and relocation records.
+  It recognizes bounds checks separated from the dispatch by instructions
+  that preserve the index and comparison result. It tracks the index
+  actually used in the original execution to find cases for other targets.
   The fixtures supply those relocated words and require an original
   execution witness for every distinct destination before accepting C.
 - **Disjoint function ranges.** The optional `hunter-x-sparse-ranges.csv`
@@ -182,7 +187,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 112 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 113 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

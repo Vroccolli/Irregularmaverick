@@ -14,6 +14,7 @@ from pathlib import Path
 from branch_facts import proven_directions
 from call_control_flow import LOOP_VISITS
 from compare_builds import BASE, psp_text
+from coverage_scan import compare_native_calls
 from elf_data import ImageTrials, LoadedData
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, extra_arguments
 from field_fixtures import BranchTrace, FieldFixtures, initial_overrides
@@ -355,6 +356,8 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
 
     visits = dict.fromkeys(loop_targets, 0)
     switch_targets = {table.word: set(table.targets) for table in switches}
+    switch_loads = {table.word - 1: table for table in switches}
+    selected_index = None
     for pc, targets in switch_targets.items():
         visits.update({(target - address) // 4: 0 for target in targets if target <= address + 4 * pc})
     pc = 0
@@ -364,10 +367,19 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             if visits[pc] > LOOP_VISITS:
                 raise OutsideLoopProfile()
         instruction = instructions[pc]
+        if isinstance(decisions, BranchTrace) and pc in switch_loads:
+            table = switch_loads[pc]
+            displacement = int.from_bytes((instruction & 65535).to_bytes(2, "little"), "little", signed=True)
+            offset = ((registers[1] + displacement) & MASK32) - table.address
+            selected_index = (table.word, offset // 4) if 0 <= offset < 4 * len(table.targets) and offset % 4 == 0 else None
         if pc in switch_targets:
             target = registers[1]
             if target not in switch_targets[pc]:
                 raise OutsideSwitchProfile()
+            if selected_index is not None and selected_index[0] == pc:
+                index = selected_index[1]
+                decisions.compare(pc, target, (index, index, False))
+            selected_index = None
             decisions.add((pc, target))
             run(instructions[pc + 1], registers, read, write)
             pc = (target - address) // 4
@@ -522,6 +534,11 @@ def switch_profile(address, switches):
     return initial, destinations, backward
 
 
+def switch_edges(address, switches):
+    return tuple((table.word, tuple(sorted({(target - address) // 4 for target in table.targets})))
+                 for table in switches)
+
+
 def describe_control_outcome(pc, outcome):
     if isinstance(outcome, bool):
         return f"{pc * 4:02x}:{'taken' if outcome else 'fallthrough'}"
@@ -597,8 +614,8 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             function.argtypes = [ctypes.POINTER(environment_type), ctypes.POINTER(inputs_type)]
             function.restype = ctypes.c_uint32
         branches, seeds = branch_fixture_values(body)
-        directions = required_branch_directions(body, branches) | destinations.keys()
-        proofs = proven_directions(call_instruction_profile(body)[0])
+        proofs = proven_directions(call_instruction_profile(body)[0], switch_edges(address, switches))
+        directions = required_branch_directions(body, branches, proofs) | destinations.keys()
         seen_branches = set()
         call_coverage = CallCoverage(address, evidence, cyclic=backward or bool(call_instruction_profile(body)[1]))
         tested = 0
@@ -635,6 +652,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         field_fixtures = FieldFixtures(directions, branch_input_words(call_instruction_profile(body)[0]),
                                       initial_tables, destinations, loaded_data.writable if loaded_data else None)
         follow_up = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
+        mixed_inputs = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
@@ -656,7 +674,11 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                         for index, field in field_fixtures.supplemental(seen_branches, mode="derived-fields"))
             yield from ((index, field, False, None, None)
                         for index, field in field_fixtures.supplemental(seen_branches, mode="call-fields"))
+            yield from field_fixtures.nearest_trials(seen_branches)
             yield from follow_up.follow_up_fields(seen_branches)
+            yield from mixed_inputs.follow_up_fields(seen_branches)
+            yield from follow_up.follow_up_registers(seen_branches)
+            yield from mixed_inputs.follow_up_registers(seen_branches)
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
@@ -731,8 +753,9 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
 
             expected_events = []
             baseline = field is None and not loaded and return_override is None and entry is None
-            single = field is not None and len(field) == 3
-            trace = baseline or single
+            single = field is not None and len(field) == 3 and not loaded and return_override is None and entry is None
+            mixed = field is None and sum((loaded, return_override is not None, entry is not None)) == 1
+            trace = baseline or single or mixed
             decisions = BranchTrace(expected_events, fixture_inputs(inputs, extra)) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
@@ -749,7 +772,9 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             new_call_witness = call_coverage.observe(expected_events)
             has_new_coverage = new_call_witness or bool(decisions - seen_branches)
             if single and has_new_coverage:
-                follow_up.observe((index, field), decisions, seen_branches | decisions)
+                follow_up.observe((index, field, loaded, return_override, entry), decisions, seen_branches | decisions)
+            if mixed and has_new_coverage:
+                mixed_inputs.observe((index, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if (supplemental or not baseline) and not has_new_coverage and tested >= 5:
                 continue
             if library is not None:
@@ -848,10 +873,11 @@ def branch_source_is_unsigned_load(instructions, branch, register, branches):
     return False
 
 
-def required_branch_directions(original, branches):
+def required_branch_directions(original, branches, proofs=None):
     instructions, loop_targets = call_instruction_profile(original)
     forward_only = not loop_targets
-    proofs = proven_directions(instructions) if branches else {}
+    if proofs is None:
+        proofs = proven_directions(instructions) if branches else {}
     directions = set()
     for pc in branches:
         word = instructions[pc]
@@ -1391,8 +1417,8 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         words = [word for word, in struct.iter_unpack("<I", body)]
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
-        required = required_branch_directions(body, branches) | destinations.keys()
-        proofs = proven_directions(tuple(words)) if branches else {}
+        proofs = proven_directions(tuple(words), switch_edges(address, switches)) if branches else {}
+        required = required_branch_directions(body, branches, proofs) | destinations.keys()
         call_coverage = CallCoverage(address, evidence, cyclic=backward or bool(call_instruction_profile(body)[1]))
         seen_branches = set()
         if library is not None:
@@ -1441,6 +1467,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         field_fixtures = FieldFixtures(required, (*boundary_words, *pool, *branch_input_words(words)),
                                       initial_tables, destinations, loaded_data.writable if loaded_data else None)
         follow_up = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
+        mixed_inputs = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
@@ -1462,7 +1489,11 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                         for index, field in field_fixtures.supplemental(seen_branches, mode="derived-fields"))
             yield from ((index, field, False, None, None)
                         for index, field in field_fixtures.supplemental(seen_branches, mode="call-fields"))
+            yield from field_fixtures.nearest_trials(seen_branches)
             yield from follow_up.follow_up_fields(seen_branches)
+            yield from mixed_inputs.follow_up_fields(seen_branches)
+            yield from follow_up.follow_up_registers(seen_branches)
+            yield from mixed_inputs.follow_up_registers(seen_branches)
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
@@ -1558,8 +1589,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
 
             expected_events = []
             baseline = field is None and not loaded and return_override is None and entry is None
-            single = field is not None and len(field) == 3
-            trace = baseline or single
+            single = field is not None and len(field) == 3 and not loaded and return_override is None and entry is None
+            mixed = field is None and sum((loaded, return_override is not None, entry is not None)) == 1
+            trace = baseline or single or mixed
             decisions = BranchTrace(expected_events, fixture_inputs(incoming, extra, fprs)) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
@@ -1577,7 +1609,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                 field_fixtures.observe(i, decisions, seen_branches)
             has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
             if single and has_new_coverage:
-                follow_up.observe((i, field), decisions, seen_branches | decisions)
+                follow_up.observe((i, field, loaded, return_override, entry), decisions, seen_branches | decisions)
+            if mixed and has_new_coverage:
+                mixed_inputs.observe((i, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if tested >= 5 and not has_new_coverage:
                 continue
             if library is not None:
@@ -1647,9 +1681,10 @@ def main():
         library, {symbol: body for symbol, body in originals.items()
                   if symbol not in direct_calls and symbol not in cop1 and symbol not in cop1_calls},
     )
-    call_cases, call_gaps = check_direct_calls(library, direct_calls, loaded_data)
     fp_cases, fp_gaps = check_cop1(library, cop1)
-    fp_call_cases, fp_call_gaps = check_cop1_calls(library, cop1_calls, loaded_data)
+    (call_cases, call_gaps), (fp_call_cases, fp_call_gaps) = compare_native_calls(
+        library, direct_calls, cop1_calls, loaded_data,
+    )
     uncovered = {name: gaps for name, gaps in branch_results.items() if gaps}
     if uncovered:
         raise ValueError(f"Missing branch-direction comparisons: {uncovered}")

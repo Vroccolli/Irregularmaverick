@@ -66,35 +66,56 @@ class SwitchTables:
                 continue
             if pc < 7 or pc + 1 == len(words):
                 return ()
-            table = self._identify_one(address, words, pc, data_pairs)
-            if not table:
+            identified = self._identify_one(address, words, pc, data_pairs)
+            if identified is None:
                 return ()
-            guarded.update(range(pc - 6, pc + 2))
+            table, guard = identified
+            guarded.update(range(guard + 1, pc + 2))
             tables.append(table)
         incoming = branch_targets | {(target - address) // 4 for table in tables for target in table.targets}
         return tuple(tables) if not incoming & guarded else ()
 
     def _identify_one(self, address, words, pc, data_pairs):
-        guard, branch, slot, shift, high, add, low = words[pc - 7:pc]
-        count = guard & 65535
-        index, condition = guard >> 21 & 31, guard >> 16 & 31
+        branch_pc = pc - 6
+        branch, slot, shift, high, add, low = words[branch_pc:pc]
+        index, condition = shift >> 16 & 31, branch >> 21 & 31
         scaled = shift >> 11 & 31
-        if guard >> 26 != 11 or not 2 <= count <= 64 or index in (0, condition) or not condition:
+        if index in (0, condition) or not condition:
             return None
-        if branch >> 26 not in (4, 20) or branch >> 21 & 31 != condition or branch >> 16 & 31:
+        if branch >> 26 not in (4, 20) or branch >> 16 & 31:
             return None
-        if shift & 0xFFE007FF != 0x80 or shift >> 16 & 31 != index or scaled in (0, 1):
+        if shift & 0xFFE007FF != 0x80 or scaled in (0, 1):
             return None
         if high >> 16 != 0x3C01 or low >> 16 != 0x8C21:
             return None
         if add >> 26 or add & 0xFFFF != 0x0821 or {add >> 21 & 31, add >> 16 & 31} != {1, scaled}:
             return None
-        # The bounds check must still describe the selector after its delay slot.
-        values = {reg: f"input_{reg}" for reg in range(65)}
-        if not translate_cop1([(0, slot)], values, range(1, 32)) or values[index] != f"input_{index}":
+        guard = find_unsigned_guard(words, branch_pc, index, condition)
+        if guard is None:
+            return None
+        # A likely branch skips its delay instruction on the dispatch path.
+        if branch >> 26 == 4 and not keeps_registers(slot, (index,)):
             return None
         table_address = data_pairs.get((pc - 3, pc - 1))
         if table_address is None:
             return None
-        targets = self.words_at(table_address, count, address, address + 4 * len(words))
-        return SwitchTable(pc, table_address, targets) if targets else None
+        targets = self.words_at(table_address, words[guard] & 65535, address, address + 4 * len(words))
+        return (SwitchTable(pc, table_address, targets), guard) if targets else None
+
+
+def keeps_registers(word, registers):
+    values = {reg: f"input_{reg}" for reg in range(65)}
+    return bool(translate_cop1([(0, word)], values, range(1, 32))) and all(
+        values[reg] == f"input_{reg}" for reg in registers
+    )
+
+
+def find_unsigned_guard(words, branch_pc, index, condition):
+    expected = (11 << 10) | (index << 5) | condition
+    for pc in range(branch_pc - 1, max(-1, branch_pc - 9), -1):
+        word = words[pc]
+        if word >> 16 == expected and 2 <= word & 65535 <= 64:
+            return pc
+        if not keeps_registers(word, (index, condition)):
+            return None
+    return None

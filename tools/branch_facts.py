@@ -90,6 +90,17 @@ def less_than(left, right, signed=False):
     return BOOLEAN
 
 
+def arithmetic_bits(left, right, subtract=False):
+    low, high = low_high(left)
+    lower, upper = low_high(right)
+    first, last = (low - upper, high - lower) if subtract else (low + lower, high + upper)
+    if first >> 32 != last >> 32:
+        return UNKNOWN
+    first, last = first & MASK, last & MASK
+    known = MASK ^ ((1 << (first ^ last).bit_length()) - 1)
+    return known & ~first, known & first
+
+
 def bitwise(op, left, right):
     lzero, lone = left
     rzero, rone = right
@@ -134,13 +145,11 @@ def register_write(word, state):
         return rd, (left[0] & old[0], left[1] & old[1])
     if op in (33, 35) and not shift:
         lhs, rhs = constant(left), constant(right)
-        if lhs is not None and rhs is not None:
-            return rd, exact(lhs + rhs if op == 33 else lhs - rhs)
         if rhs == 0:
             return rd, left
         if lhs == 0 and op == 33:
             return rd, right
-        return rd, UNKNOWN
+        return rd, arithmetic_bits(left, right, subtract=op == 35)
     if op in (36, 37, 38, 39) and not shift:
         if rs == rt and op in (36, 37, 38):
             return rd, ZERO if op == 38 else left
@@ -233,9 +242,8 @@ def result(word, state):
     if opcode == 0:
         write = register_write(word, state)
     elif opcode == 9:
-        value = constant(state[rs])
         delta = immediate_signed(word & 65535)
-        write = rt, state[rs] if not delta else UNKNOWN if value is None else exact(value + delta)
+        write = rt, state[rs] if not delta else arithmetic_bits(state[rs], exact(delta))
     elif opcode in (10, 11):
         write = rt, less_than(state[rs], exact(immediate_signed(word & 65535)), signed=opcode == 10)
     elif opcode in (12, 13, 14):
@@ -282,6 +290,10 @@ def step(word, state):
     if write is None:
         return None
     register, value = write
+    if word >> 26 == 0 and word & 63 in (35, 38, 42, 43):
+        rs, rt = word >> 21 & 31, word >> 16 & 31
+        if rs == rt or pair(rs, rt) in state.equal:
+            value = ZERO
     return assign(state, register, value, copy_source(word, state.bits) if 0 < register < 32 else None)
 
 
@@ -373,11 +385,12 @@ def flow_kind(word):
 
 
 @lru_cache(maxsize=4096)
-def proven_directions(words):
+def proven_directions(words, switch_edges=()):
     """Return branch outcomes that follow from all paths through the known code."""
     incoming = {0: State(EMPTY)}
     pending = deque([0])
     outcomes = defaultdict(set)
+    switches = dict(switch_edges)
     while pending:
         pc = pending.popleft()
         if pc >= len(words):
@@ -392,6 +405,11 @@ def proven_directions(words):
             if after is None:
                 return {}
             successors = ((pc + 1, after),)
+        elif pc in switches and pc + 1 < len(words) and flow_kind(words[pc + 1]) == "instruction":
+            after = step(words[pc + 1], before)
+            if after is None:
+                return {}
+            successors = tuple((target, after) for target in switches[pc])
         elif (kind == "unknown" or pc + 1 >= len(words)
               or flow_kind(words[pc + 1]) != "instruction"):
             return {}

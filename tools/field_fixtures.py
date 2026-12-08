@@ -53,15 +53,19 @@ class FieldFixtures:
         self.hints = hints or {}
         self.writable = writable
         self.seeds = {}
+        self.nearest = {}
 
     def observe(self, case, trace, covered):
         for (pc, taken), offset in trace.offsets.items():
             alternatives = ([(pc, not taken)] if isinstance(taken, bool) else
                             [outcome for outcome in self.hints if outcome[0] == pc and outcome[1] != taken])
-            missing = [direction for direction in alternatives
-                       if direction in self.required and direction not in covered
-                       and len(self.seeds.get(direction, ())) < 2]
-            if not missing:
+            missing = [direction for direction in alternatives if direction in self.required and direction not in covered]
+            operands = trace.operands.get((pc, taken))
+            distance = operand_distance(operands)
+            usual = [direction for direction in missing if len(self.seeds.get(direction, ())) < 2]
+            closer = [direction for direction in missing if distance is not None
+                      and (direction not in self.nearest or distance < self.nearest[direction][0])]
+            if not (usual or closer):
                 continue
             prefix = trace.events[:offset]
             written = {((address + index) & MASK): position
@@ -79,7 +83,6 @@ class FieldFixtures:
                 if len(reads) == 4:
                     break
             results = [(ordinal, words) for end, ordinal, words in trace.returns if end <= offset][-2:]
-            operands = trace.operands.get((pc, taken))
             input_fields = []
             loaded_fields = {}
             call_fields = {}
@@ -108,16 +111,27 @@ class FieldFixtures:
                     if len(input_fields) == 8:
                         break
             if reads or results or (trace.incoming and operands):
-                for direction in missing:
-                    self.seeds.setdefault(direction, []).append((case, reads, results, operands, trace.incoming,
-                                                                 tuple(dict.fromkeys(input_fields)),
-                                                                 tuple(loaded_fields.items()), tuple(call_fields.items())))
+                seed = (case, reads, results, operands, trace.incoming, tuple(dict.fromkeys(input_fields)),
+                        tuple(loaded_fields.items()), tuple(call_fields.items()))
+                for direction in usual:
+                    self.seeds.setdefault(direction, []).append(seed)
+                for direction in closer:
+                    self.nearest[direction] = distance, seed
 
-    def supplemental(self, covered, limit=192, mode="fields"):
+    def supplemental(self, covered, limit=192, mode="fields", nearest=False):
+        seeds = ({direction: (seed,) for direction, (_, seed) in self.nearest.items()
+                  if all(previous[0] != seed[0] for previous in self.seeds.get(direction, ()))}
+                 if nearest else self.seeds)
+
         def variations(direction):
-            for case, reads, results, operands, incoming, input_fields, loaded_fields, call_fields in self.seeds[direction]:
+            for case, reads, results, operands, incoming, input_fields, loaded_fields, call_fields in seeds[direction]:
+                targets = self.hints.get(direction, ())
+                if operands is not None and targets and not isinstance(direction[1], bool):
+                    selected = operands[0]
+                    nearest_index = min(targets, key=lambda index: (abs(index - selected), index))
+                    operands = selected, nearest_index, False
                 hints = comparison_words(operands)
-                values = tuple(dict.fromkeys((*self.hints.get(direction, ()), *hints, *self.values)))
+                values = tuple(dict.fromkeys((*targets, *hints, *self.values)))
                 if mode == "returns":
                     for ordinal, registers in reversed(results):
                         for reg, word in compared_mutations(operands, registers):
@@ -155,16 +169,39 @@ class FieldFixtures:
                             yield case, (address, width, value & ((1 << (8 * width)) - 1))
 
         paths = (variations(direction) for direction in sorted(self.required - covered)
-                 if direction in self.seeds)
+                 if direction in seeds)
         trials = (case for group in zip_longest(*paths) for case in group if case is not None)
         yield from islice(dict.fromkeys(islice(trials, 2 * limit)), limit)
 
     def follow_up_fields(self, covered):
-        """Keep the first replayed field while varying a disjoint field."""
+        """Vary a field while preserving a prior original replay's inputs."""
         for mode in ("observed-fields", "fields", "derived-fields"):
-            for (index, initial), added in self.supplemental(covered, limit=96, mode=mode):
-                if field_bytes(initial).isdisjoint(field_bytes(added)):
-                    yield index, (initial, added), False, None, None
+            for (index, initial, loaded, returned, entry), added in self.supplemental(covered, limit=96, mode=mode):
+                if initial is None:
+                    yield index, added, loaded, returned, entry
+                elif field_bytes(initial).isdisjoint(field_bytes(added)):
+                    yield index, (initial, added), loaded, returned, entry
+
+    def follow_up_registers(self, covered):
+        for mode in ("returns", "derived-returns"):
+            for (index, initial, loaded, returned, entry), override in self.supplemental(covered, limit=96, mode=mode):
+                if returned is None:
+                    yield index, initial, loaded, override, entry
+        for mode in ("entry", "derived-entry"):
+            for (index, initial, loaded, returned, entry), override in self.supplemental(covered, limit=96, mode=mode):
+                if entry is None:
+                    yield index, initial, loaded, returned, override
+
+    def nearest_trials(self, covered):
+        for mode in ("observed-fields", "fields", "derived-fields", "call-fields"):
+            for index, field in self.supplemental(covered, limit=96, mode=mode, nearest=True):
+                yield index, field, False, None, None
+        for mode in ("returns", "derived-returns"):
+            for index, returned in self.supplemental(covered, limit=96, mode=mode, nearest=True):
+                yield index, None, False, returned, None
+        for mode in ("entry", "derived-entry"):
+            for index, entry in self.supplemental(covered, limit=96, mode=mode, nearest=True):
+                yield index, None, False, None, entry
 
 
 def field_bytes(field):
@@ -176,6 +213,18 @@ def initial_overrides(field):
     if field is None or len(field) == 4:
         return ()
     return (field,) if len(field) == 3 else field
+
+
+def operand_distance(operands):
+    if operands is None:
+        return None
+    left, right, floating = operands
+    if floating:
+        left = MASK ^ left if left & (1 << 31) else left | (1 << 31)
+        right = MASK ^ right if right & (1 << 31) else right | (1 << 31)
+        return abs(left - right)
+    distance = abs(left - right)
+    return min(distance, (1 << 32) - distance)
 
 
 def compared_mutations(operands, registers):
