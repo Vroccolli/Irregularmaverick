@@ -692,6 +692,9 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         mixed_inputs = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
         predicates = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations,
                                    loaded_data.writable if loaded_data else None, predicates=True)
+        predicate_follow_up = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations,
+                                            predicates=True)
+        after_pair = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
@@ -720,6 +723,10 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             yield from mixed_inputs.follow_up_registers(seen_branches)
             yield from predicates.prioritized_trials(seen_branches)
             yield from predicates.prioritized_trials(seen_branches, nearest=True)
+            yield from predicate_follow_up.follow_up_fields(seen_branches)
+            yield from predicate_follow_up.follow_up_registers(seen_branches)
+            yield from after_pair.follow_up_fields(seen_branches)
+            yield from after_pair.follow_up_registers(seen_branches)
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
@@ -794,9 +801,12 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
 
             expected_events = []
             baseline = field is None and not loaded and return_override is None and entry is None
-            single = field is not None and len(field) == 3 and not loaded and return_override is None and entry is None
+            independent = not loaded and return_override is None and entry is None
+            field_count = len(initial_overrides(field))
+            single = independent and field_count == 1
+            pair = independent and field_count == 2
             mixed = field is None and sum((loaded, return_override is not None, entry is not None)) == 1
-            trace = baseline or single or mixed
+            trace = baseline or single or mixed or pair
             decisions = BranchTrace(expected_events, fixture_inputs(inputs, extra)) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
@@ -818,6 +828,11 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                 follow_up.observe((index, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if mixed and has_new_coverage:
                 mixed_inputs.observe((index, field, loaded, return_override, entry), decisions, seen_branches | decisions)
+            if (single or mixed) and has_new_coverage and decisions.predicates:
+                predicate_follow_up.observe((index, field, loaded, return_override, entry), decisions,
+                                            seen_branches | decisions)
+            if pair and has_new_coverage:
+                after_pair.observe((index, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if (supplemental or not baseline) and not has_new_coverage and tested >= 5:
                 continue
             if library is not None:
@@ -1513,6 +1528,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         mixed_inputs = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
         predicates = FieldFixtures(required, field_fixtures.values, initial_tables, destinations,
                                    loaded_data.writable if loaded_data else None, predicates=True)
+        predicate_follow_up = FieldFixtures(required, field_fixtures.values, initial_tables, destinations,
+                                            predicates=True)
+        after_pair = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
@@ -1541,6 +1559,10 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             yield from mixed_inputs.follow_up_registers(seen_branches)
             yield from predicates.prioritized_trials(seen_branches)
             yield from predicates.prioritized_trials(seen_branches, nearest=True)
+            yield from predicate_follow_up.follow_up_fields(seen_branches)
+            yield from predicate_follow_up.follow_up_registers(seen_branches)
+            yield from after_pair.follow_up_fields(seen_branches)
+            yield from after_pair.follow_up_registers(seen_branches)
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
@@ -1636,9 +1658,12 @@ def check_cop1_calls(library, bodies, loaded_data=None):
 
             expected_events = []
             baseline = field is None and not loaded and return_override is None and entry is None
-            single = field is not None and len(field) == 3 and not loaded and return_override is None and entry is None
+            independent = not loaded and return_override is None and entry is None
+            field_count = len(initial_overrides(field))
+            single = independent and field_count == 1
+            pair = independent and field_count == 2
             mixed = field is None and sum((loaded, return_override is not None, entry is not None)) == 1
-            trace = baseline or single or mixed
+            trace = baseline or single or mixed or pair
             decisions = BranchTrace(expected_events, fixture_inputs(incoming, extra, fprs)) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
@@ -1661,6 +1686,11 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                 follow_up.observe((i, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if mixed and has_new_coverage:
                 mixed_inputs.observe((i, field, loaded, return_override, entry), decisions, seen_branches | decisions)
+            if (single or mixed) and has_new_coverage and decisions.predicates:
+                predicate_follow_up.observe((i, field, loaded, return_override, entry), decisions,
+                                            seen_branches | decisions)
+            if pair and has_new_coverage:
+                after_pair.observe((i, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if tested >= 5 and not has_new_coverage:
                 continue
             if library is not None:

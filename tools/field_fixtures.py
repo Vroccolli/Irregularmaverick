@@ -185,10 +185,11 @@ class FieldFixtures:
         """Vary a field while preserving a prior original replay's inputs."""
         for mode in ("observed-fields", "fields", "derived-fields"):
             for (index, initial, loaded, returned, entry), added in self.supplemental(covered, limit=96, mode=mode):
-                if initial is None:
+                previous = initial_overrides(initial)
+                if not previous:
                     yield index, added, loaded, returned, entry
-                elif field_bytes(initial).isdisjoint(field_bytes(added)):
-                    yield index, (initial, added), loaded, returned, entry
+                elif all(field_bytes(field).isdisjoint(field_bytes(added)) for field in previous):
+                    yield index, (*previous, added), loaded, returned, entry
 
     def follow_up_registers(self, covered):
         for mode in ("returns", "derived-returns"):
@@ -220,7 +221,7 @@ def field_bytes(field):
 def initial_overrides(field):
     if field is None or len(field) == 4:
         return ()
-    return (field,) if len(field) == 3 else field
+    return field if isinstance(field[0], tuple) else (field,)
 
 
 def operand_distance(operands):
