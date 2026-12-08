@@ -9,10 +9,13 @@ game. Download the HTML and open it locally to inspect and filter the map.
 
 ## What the checks verify
 
-- **Powered Up reuse.** The same contiguous body must occur uniquely among the
-  indexed candidates for each game. Bodies with relocations, position-dependent
-  direct transfers, or indirect jumps other than return are excluded. Copied
-  translation units and their headers are pinned against the recorded
+- **Powered Up reuse.** Exact executable matches must be contiguous and
+  address-independent. Ordinary matches require a unique indexed body in each
+  game. Two bank-copy bodies have duplicate executable matches. Their manifest
+  pins the specific Powered Up address and C symbol for each Maverick Hunter X
+  address. Fixtures compare registers and ordered memory access across both
+  distinct and overlapping buffers. Copied translation units and their
+  local source dependencies are pinned against the recorded
   PoweredRock Git commit. The C keeps its upstream symbol, and the manifest
   maps that symbol to the Maverick Hunter X address.
 - **New C.** Leaf implementations cover the incoming argument
@@ -86,12 +89,18 @@ game. Download the HTML and open it locally to inspect and filter the map.
   field read by its caller. The checker excludes the caller's saved
   register and return-address slots from those fixture writes. A replay can
   keep independent writes made before execution and at specific callbacks.
+  Further fixtures exercise successive commands in local dispatch tables,
+  state changes across callbacks, and lane writes that supply the next
+  iteration's floating-point input through overlapping fields.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
   within the supported binary32 domain.
   Known register differences are calculated modulo 2³², including when a
   pointer addition wraps. A callback clears facts about volatile registers.
+  The checker carries bounds from unsigned comparisons into the selected
+  path. It also tracks signed load ranges and scaled subtraction when the
+  original instructions provide the necessary bounds.
   An outcome proved fixed by those facts requires a matching fixture.
   A fixture that contradicts a proof fails the check.
   When analysis covers all paths in the modeled function, it can establish
@@ -195,6 +204,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   The checker also uses the original Type-A relocation order to resolve
   several HI16 records that share a following LO16 record. It checks every
   adjusted instruction against the pinned loaded text. [PPSSPP ELF loader](https://github.com/hrydgard/ppsspp/blob/master/Core/ELF/ElfReader.cpp)
+  For a routine whose matching relocation lies in another routine, the
+  manifest pins the standalone instruction and its resolved immediate.
   The manifest pins the original bytes, the resolved
   operands, and the projected instruction stream. Tests use those resolved
   addresses with mocked memory.
@@ -202,15 +213,16 @@ game. Download the HTML and open it locally to inspect and filter the map.
   bodies and source pins, links the current and prior batches with strict
   compiler warnings and unresolved symbols treated as errors, and resolves
   every registered C symbol. The bounded tests include two reused packet
-  writers at three starting addresses and at least five fixtures per newly
+  writers at three starting addresses, 16 fixtures per reused bank-copy
+  routine, and at least five fixtures per newly
   reconstructed leaf or direct-call routine. The checker records the
   actual counts in each receipt.
 
 The linked library is a host-side study artifact. The original guest calling
 conventions and full gameplay behavior are outside these tests. The copied
-functions have exact original-byte and build evidence. Fresh native
-behavior comparisons cover the two packet writers identified by the receipts
-and the new leaves.
+functions have exact original-byte and build evidence. Native behavior
+comparisons also cover the reused packet writers and bank-copy routines
+identified in the receipts.
 
 ## Reproduce the study
 
@@ -244,7 +256,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 120 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 121 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

@@ -65,7 +65,7 @@ class SwitchTables:
         branch_targets = {pc + 1 + immediate_signed(word & 65535)
                           for pc, word in enumerate(words) if any_branch(word)}
         data_pairs = {(pair["hi_word"], pair["lo_word"]): int(pair["address"], 16)
-                      for pair in data_relocations}
+                      for pair in data_relocations if "address" in pair}
         tables = []
         guarded = set()
         direct_entries = None

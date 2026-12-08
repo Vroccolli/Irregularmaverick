@@ -29,6 +29,9 @@ class State:
     hi: tuple = UNKNOWN
     lo: tuple = UNKNOWN
     offsets: frozenset = frozenset()
+    unsigned_tests: frozenset = frozenset()
+    scales: frozenset = frozenset()
+    signed_spans: frozenset = frozenset()
 
 
 def pair(left, right):
@@ -69,7 +72,11 @@ def assign(state, register, value, source=None):
                            for other in partners(equal, source) | {source})
         different |= frozenset(pair(register, other) for other in partners(different, source))
     return update_state(state, bits=bits, equal=equal, different=different,
-                        offsets=frozenset(item for item in state.offsets if register not in item[:2]))
+                        offsets=frozenset(item for item in state.offsets if register not in item[:2]),
+                        unsigned_tests=frozenset(test for test in state.unsigned_tests
+                                                 if register not in test[:2]),
+                        scales=frozenset(item for item in state.scales if register not in item[:2]),
+                        signed_spans=frozenset(item for item in state.signed_spans if register != item[0]))
 
 
 def relate(state, rs, rt, same):
@@ -367,6 +374,34 @@ def affine_offsets(before, after, register, source, step):
     return update_state(after, offsets=frozenset(offsets))
 
 
+def signed_span(state, register):
+    stored = next(((lo, hi) for reg, lo, hi in state.signed_spans if reg == register), None)
+    if stored is not None:
+        return stored
+    lower, upper = low_high(state.bits[register], signed=True)
+    return lower - SIGN, upper - SIGN
+
+
+def signed_result(word, state, copy):
+    opcode, rs, rt, op = word >> 26, word >> 21 & 31, word >> 16 & 31, word & 63
+    if copy is not None:
+        return signed_span(state, copy)
+    if opcode in (32, 33):
+        half = 1 << (7 if opcode == 32 else 15)
+        return -half, half - 1
+    if opcode == 9:
+        lower, upper = signed_span(state, rs)
+        delta = immediate_signed(word & 65535)
+        return lower + delta, upper + delta
+    if not opcode and op in (0, 3) and not rs:
+        lower, upper = signed_span(state, rt)
+        shift = word >> 6 & 31
+        if op == 0:
+            return lower << shift, upper << shift
+        return lower >> shift, upper >> shift
+    return None
+
+
 def step(word, state):
     write = result(word, state.bits)
     if write is None:
@@ -401,12 +436,54 @@ def step(word, state):
         delta = register_delta(state, rs, rt)
         if delta == 0 or (word & 63 == 35 and delta is not None):
             value = exact(delta)
+        elif word & 63 == 43 and constant(state.bits[rs]) == 0 and pair(rt, 0) in state.different:
+            value = exact(1)
+    scale = None
+    if 0 < register < 32 and word >> 26 == 0:
+        op, rs, rt, shift = word & 63, word >> 21 & 31, word >> 16 & 31, word >> 6 & 31
+        if op == 0 and not rs and shift and rt:
+            scale = rt, 1 << shift
+        elif op == 35:
+            factor = next((multiple for dest, base, multiple in state.scales if (dest, base) == (rs, rt)), None)
+            if factor is not None:
+                scale = rt, factor - 1
+                lo, hi = low_high(state.bits[rt])
+                lo, hi = sorted((lo * (factor - 1), hi * (factor - 1)))
+                zero, one = interval_bits(lo, hi)
+                if not (zero & value[1] or one & value[0]):
+                    value = value[0] | zero, value[1] | one
+    if word >> 26 == 10:
+        low, high = signed_span(state, word >> 21 & 31)
+        cutoff = immediate_signed(word & 65535)
+        if high < cutoff:
+            value = exact(1)
+        elif low >= cutoff:
+            value = ZERO
     source = copy_source(word, state.bits) if 0 < register < 32 else None
     updated = assign(state, register, value, source)
     if 0 < register < 32:
         affine = affine_source(word, state, source)
         if affine is not None:
             updated = affine_offsets(state, updated, register, *affine)
+    if 0 < register < 32:
+        span = signed_result(word, state, source)
+        if span is not None and -SIGN <= span[0] <= span[1] < SIGN:
+            bit_span = low_high(value, signed=True)
+            if span[0] > bit_span[0] - SIGN or span[1] < bit_span[1] - SIGN:
+                updated = update_state(updated, signed_spans=updated.signed_spans | {(register, *span)})
+    if scale is not None and register != scale[0]:
+        updated = update_state(updated, scales=updated.scales | {(register, *scale)})
+    if register and word >> 26 == 11:
+        rs = word >> 21 & 31
+        limit = immediate_signed(word & 65535) & MASK
+        if rs and rs != register and limit:
+            updated = update_state(updated, unsigned_tests=updated.unsigned_tests | {(register, rs, limit, limit)})
+    if register and not word >> 26 and word & 63 == 43:
+        rs, rt = word >> 21 & 31, word >> 16 & 31
+        if rs and rs != register and rs != rt:
+            lower, upper = low_high(state.bits[rt])
+            if upper:
+                updated = update_state(updated, unsigned_tests=updated.unsigned_tests | {(register, rs, lower, upper)})
     if comparison is not None:
         updated = update_state(updated, float_test=comparison)
     return updated
@@ -497,7 +574,19 @@ def refine(word, state, taken):
         exclusions = {(left, right, order) for order in rejected} | {(right, left, -order) for order in rejected}
         return update_state(refined, float_exclusions=state.float_exclusions | exclusions)
     if opcode in (4, 5, 20, 21):
-        return relate(refined, rs, rt, taken == (opcode in (4, 20)))
+        refined = relate(refined, rs, rt, taken == (opcode in (4, 20)))
+        for flag, value_register, lower, upper in state.unsigned_tests:
+            if flag not in (rs, rt):
+                continue
+            value = constant(refined.bits[flag])
+            if value not in (0, 1):
+                continue
+            lo, hi = interval_bits(0, upper - 1) if value else interval_bits(lower, MASK)
+            old_zero, old_one = refined.bits[value_register]
+            if not (lo & old_one or hi & old_zero):
+                refined = update_state(refined, bits=replace(refined.bits, value_register,
+                                                             (old_zero | lo, old_one | hi)))
+        return refined
     if opcode in (6, 7, 22, 23) and taken == (opcode in (7, 23)):
         return relate(refined, rs, 0, False)
     return refined
@@ -582,6 +671,9 @@ def control_flow_facts(words, switch_edges=()):
                 frozenset(edge for edge in after.different if all(reg in preserved for reg in edge)),
                 frozenset(item for item in after.float_exclusions if all(reg in preserved for reg in item[:2])),
                 offsets=frozenset(item for item in after.offsets if all(reg in preserved for reg in item[:2])),
+                unsigned_tests=frozenset(test for test in after.unsigned_tests if all(reg in preserved for reg in test[:2])),
+                scales=frozenset(item for item in after.scales if all(reg in preserved for reg in item[:2])),
+                signed_spans=frozenset(item for item in after.signed_spans if item[0] in preserved),
             )),)
         else:
             likely = branch_mode(word)
@@ -607,6 +699,9 @@ def control_flow_facts(words, switch_edges=()):
                 (state.hi[0] & existing.hi[0], state.hi[1] & existing.hi[1]),
                 (state.lo[0] & existing.lo[0], state.lo[1] & existing.lo[1]),
                 state.offsets & existing.offsets,
+                state.unsigned_tests & existing.unsigned_tests,
+                state.scales & existing.scales,
+                state.signed_spans & existing.signed_spans,
             )
             if existing != joined:
                 incoming[at] = joined

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from branch_facts import control_flow_facts, proven_directions
 from call_control_flow import LOOP_VISITS, local_jump_evidence, local_jump_targets, loop_visit_limit
+from call_scenarios import cop1_scenarios, direct_scenarios
 from compare_builds import BASE, psp_text
 from cop1_studies import trunc_word
 from coverage_scan import compare_native_calls
@@ -23,8 +24,10 @@ from field_fixtures import (
     repeated_source_trials,
 )
 from mapped_text import MappedText
+from lane_fixtures import lane_alias_offsets, overlapping_lanes
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
+from reused_bank_check import BANK_COPY_MATCHES, check_reused_banks
 from sparse_code import read_sparse_ranges
 from vfpu_check import check_vfpu
 
@@ -48,7 +51,10 @@ def original_at(elf, address, size, calls=None, data_relocations=(), layout=None
         expected.extend((jump["word"] * 4, 4) for jump in jumps)
         for pair in data_relocations:
             target = pair["target_segment"] << 16
-            expected.extend(((pair["hi_word"] * 4, target | 5), (pair["lo_word"] * 4, target | 6)))
+            if "hi_word" in pair:
+                expected.append((pair["hi_word"] * 4, target | 5))
+            if "lo_word" in pair:
+                expected.append((pair["lo_word"] * 4, target | 6))
         if sorted(moves) != sorted(set(expected)):
             raise ValueError(f"{address} does not have the recorded relocations")
         for call in calls or ():
@@ -86,7 +92,9 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
     cop1 = {}
     cop1_calls = {}
     vfpu = {}
+    bank_copies = {}
     data_pairs = 0
+    data_words = 0
     for batch in batches:
         if (batch["hunter_x_elf_sha256"], batch["powered_up_elf_sha256"]) != PINNED_ELFS:
             raise ValueError(f"Incorrect input pins in batch {batch['batch']}")
@@ -132,6 +140,13 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
                 prior = original_at(powered, row["powered_up_address"], size)
                 if original != prior:
                     raise ValueError(f"Original bodies differ at {address}")
+            if row.get("bank_copy_reuse"):
+                prior_address = BANK_COPY_MATCHES.get(address)
+                if (prior_address is None or row["kind"] != "powered-up" or calls is not None
+                        or row.get("powered_up_address") != prior_address
+                        or row["symbol"] != f"study_{prior_address}"):
+                    raise ValueError(f"{address} does not match the recorded bank-copy entry")
+                bank_copies[row["symbol"]] = original
             if row["source"] not in batch["files_sha256"]:
                 raise ValueError(f"Missing source pin at {address}")
             functions[address] = row
@@ -145,7 +160,9 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
                 projected_body, observed = projection
                 if observed != data_relocations or digest(projected_body) != row["projected_body_sha256"]:
                     raise ValueError(f"Mapped operand evidence differs at {address}")
-                data_pairs += len(observed)
+                pairs = sum("hi_word" in row and "lo_word" in row for row in observed)
+                data_pairs += pairs
+                data_words += len(observed) - pairs
             switches = ()
             if switch_evidence:
                 if calls is None or not data_relocations or mapped is None:
@@ -186,7 +203,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
                 if row.get(FRAME_POINTER):
                     context = FRAME_POINTER
                 catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context, switches,
-                                          visit_limit, saturating_trunc, batch["batch"] >= 120)
+                                          visit_limit, saturating_trunc, batch["batch"] >= 120, batch["batch"] >= 121)
             source_paths.add(row["source"])
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -195,7 +212,7 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
     library = ctypes.CDLL(str(library_path))
     for row in functions.values():
         getattr(library, row["symbol"])
-    return library, originals, direct_calls, cop1, cop1_calls, vfpu, data_pairs, len(functions)
+    return library, originals, direct_calls, cop1, cop1_calls, vfpu, bank_copies, data_pairs, data_words, len(functions)
 
 
 WRITE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
@@ -850,6 +867,12 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                             yield case
             yield from repeated_source_trials((after_source, after_near), seen_branches,
                                               call_coverage.pending_indirect_links, guided_trials)
+
+            if (len(tables) <= 4 or tables[4]) and directions - seen_branches:
+                for fields, returned in direct_scenarios(address):
+                    case = 0, fields, False, returned, None
+                    guided_trials.add(case)
+                    yield case
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
@@ -1615,6 +1638,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         visit_limit = tables[1] if len(tables) > 1 else LOOP_VISITS
         saturating_trunc = tables[2] if len(tables) > 2 else False
         expanded_boundaries = tables[3] if len(tables) > 3 else True
+        late_fixtures = tables[4] if len(tables) > 4 else True
         boundary_trials = 32 if expanded_boundaries else 16
         initial_tables, destinations, backward = switch_profile(address, switches)
         extended = context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
@@ -1753,6 +1777,38 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                             yield case
             yield from repeated_source_trials((after_source, after_near), seen_branches,
                                               call_coverage.pending_indirect_links, guided_trials)
+
+            if late_fixtures:
+                # Exercise the case where a lane write feeds the next iteration's float comparison.
+                for branch_at, field_offset in lane_alias_offsets(tuple(words)):
+                    outcome = (branch_at, True)
+                    if outcome not in required or outcome in seen_branches:
+                        continue
+                    for alias_index in range(7, len(fixtures), 8):
+                        if outcome in seen_branches:
+                            break
+                        object_address = fixtures[alias_index][1]
+                        if object_address != 0x1800:
+                            continue
+                        for edits in overlapping_lanes(object_address, field_offset):
+                            case = alias_index, edits, False, None, None
+                            guided_trials.add(case)
+                            yield case
+                # DIVU can produce a remainder whose high bit feeds a later signed branch.
+                if (required - seen_branches and len(evidence) == 1 and 0x00A08025 in words[:12]
+                        and 0x0050001B in words and 0x00002010 in words):
+                    for seed in range(15, len(fixtures), 16):
+                        case = seed, None, False, (0, 2, 0x80000000), (5, 0xFFFFFFFF)
+                        guided_trials.add(case)
+                        yield case
+
+                if required - seen_branches:
+                    for fields, returned in cop1_scenarios(address, words):
+                        for seed in range(7, 96, 8):
+                            if fixtures[seed][1] == 0x1800:
+                                case = seed, fields, False, returned, None
+                                guided_trials.add(case)
+                                yield case
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
@@ -1976,16 +2032,18 @@ def main():
     mapped = MappedText(args.hunter_x, args.mapped_text, hunter) if args.mapped_text else None
     loaded_data = LoadedData(args.hunter_x)
     sparse_layouts, sparse_digest = read_sparse_ranges(args.sparse_ranges) if args.sparse_ranges.is_file() else ({}, None)
-    library, originals, direct_calls, cop1, cop1_calls, vfpu, data_pairs, count = check_integrated_batches(
+    library, originals, direct_calls, cop1, cop1_calls, vfpu, banks, data_pairs, data_words, count = check_integrated_batches(
         args, hunter, powered, batches, mapped, sparse_layouts, sparse_digest,
     )
     cases = check_literal_packets(library, originals)
     leaf_cases, branch_results = check_new_leaves(
         library, {symbol: body for symbol, body in originals.items()
-                  if symbol not in direct_calls and symbol not in cop1 and symbol not in cop1_calls and symbol not in vfpu},
+                  if symbol not in direct_calls and symbol not in cop1 and symbol not in cop1_calls
+                  and symbol not in vfpu and symbol not in banks},
     )
     fp_cases, fp_gaps = check_cop1(library, cop1)
     vfpu_cases = check_vfpu(library, vfpu)
+    bank_cases = check_reused_banks(library, banks, branch_step, execute_integer)
     (call_cases, call_gaps), (fp_call_cases, fp_call_gaps) = compare_native_calls(
         library, direct_calls, cop1_calls, loaded_data,
     )
@@ -2021,11 +2079,13 @@ def main():
             "cop1_call_behavior_cases": fp_call_cases,
             "vfpu_functions_compared": len(vfpu),
             "vfpu_behavior_cases": vfpu_cases,
+            "reused_bank_copy_behavior_cases": bank_cases,
             "indirect_call_functions_compared": sum(count > 0 for count in indirect_counts),
             "indirect_call_sites_verified": sum(indirect_counts),
             "local_switch_tables_verified": len(switches),
             "local_switch_destinations_compared": sum(len(set(table.targets)) for table in switches),
             "data_relocation_pairs_verified": data_pairs,
+            "standalone_data_relocations_verified": data_words,
             "compiler": version,
             "batch_sha256": {
                 f"batch-{number:03}.json": digest(
@@ -2040,7 +2100,8 @@ def main():
     print(f"PASS: {count} pinned C studies linked; {cases} packet and {leaf_cases} leaf behavior cases; "
           f"required directions checked for every branch in {complete_branches}/{len(branch_results)} functions; "
           f"{call_cases} integer call comparisons; {fp_cases} COP1 leaf and {fp_call_cases} COP1 call comparisons; "
-          f"{vfpu_cases} VFPU leaf comparisons; {data_pairs} data relocation pairs")
+          f"{vfpu_cases} VFPU leaf and {bank_cases} reused bank-copy comparisons; "
+          f"{data_pairs} data relocation pairs and {data_words} standalone words")
 
 
 if __name__ == "__main__":

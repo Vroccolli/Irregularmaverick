@@ -6,6 +6,7 @@ from pathlib import Path
 
 from compare_builds import BASE, psp_text
 from local_switches import SwitchTables
+from relocated_words import project_type_a
 
 
 MAPPED_SHA256 = "a68f79b89a8976bf7bd7894a0f47579c7186fc3da18ff24352655f63c1a10afe"
@@ -67,7 +68,10 @@ class MappedText:
         projection = self._project(body, loaded, relative, offsets)
         if projection is not None:
             return projection
-        return self._project(body, loaded, relative, offsets, stream_order=True)
+        projection = self._project(body, loaded, relative, offsets, stream_order=True)
+        if projection is not None:
+            return projection
+        return project_type_a(self, address, body, offsets, SIGNED_LOW_OPS)
 
     def _project(self, body, loaded, relative, offsets, stream_order=False):
         projection = bytearray(body)

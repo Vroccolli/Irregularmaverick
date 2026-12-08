@@ -22,6 +22,7 @@ from leaf_studies import (
     HEADER, candidate_source, is_branch, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
 from mapped_text import MappedText
+from reused_bank_check import BANK_COPY_MATCHES
 from sparse_code import read_sparse_ranges
 from vfpu_check import check_vfpu
 from vfpu_studies import c_study as vector_source, decode as decode_vfpu
@@ -102,7 +103,7 @@ def source_closure(powered_repo, committed, path, files):
     files[path] = contents
     for match in LOCAL_INCLUDE.finditer(contents):
         dependency = Path(match.group(1).decode("ascii"))
-        if dependency.name != str(dependency) or dependency.suffix != ".h":
+        if dependency.name != str(dependency) or dependency.suffix not in (".h", ".c"):
             raise ValueError(f"Include is outside the source snapshot: {path}: {dependency}")
         source_closure(powered_repo, committed, f"src/{dependency.name}", files)
 
@@ -110,15 +111,24 @@ def source_closure(powered_repo, committed, path, files):
 def exact_candidates(hunter, powered, committed):
     for body, local in hunter.items():
         remote = powered.get(body, ())
-        if len(local) != 1 or len(remote) != 1 or not local[0][1] or not remote[0][1]:
+        if not remote or not address_independent(body):
             continue
-        if not address_independent(body):
+        if len(local) == len(remote) == 1:
+            if local[0][1] and remote[0][1]:
+                hunter_address, powered_address = f"{local[0][0]:08x}", f"{remote[0][0]:08x}"
+                symbols = [f"{prefix}_{powered_address}" for prefix in ("study", "boundary")]
+                sources = [symbol for symbol in symbols if f"src/{symbol}.c" in committed]
+                if len(sources) == 1:
+                    yield hunter_address, powered_address, sources[0], body
             continue
-        hunter_address, powered_address = f"{local[0][0]:08x}", f"{remote[0][0]:08x}"
-        symbols = [f"{prefix}_{powered_address}" for prefix in ("study", "boundary")]
-        sources = [symbol for symbol in symbols if f"src/{symbol}.c" in committed]
-        if len(sources) == 1:
-            yield hunter_address, powered_address, sources[0], body
+        powered_addresses = {f"{address:08x}" for address, clean in remote if clean}
+        for address, clean in local:
+            hunter_address = f"{address:08x}"
+            powered_address = BANK_COPY_MATCHES.get(hunter_address)
+            if clean and powered_address in powered_addresses:
+                symbol = f"study_{powered_address}"
+                if f"src/{symbol}.c" in committed:
+                    yield hunter_address, powered_address, symbol, body
 
 
 def novel_candidates(hunter, excluded, mapped=None):
@@ -193,7 +203,7 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
     if cache_path is not None:
         checker_files = ("branch_facts.py", "check_c_batch.py", "call_control_flow.py", "elf_data.py", "extended_call.py",
                          "coverage_scan.py", "field_fixtures.py", "hilo_studies.py", "integer_witnesses.py",
-                         "local_switches.py", "sparse_code.py", "switch_bounds.py")
+                         "call_scenarios.py", "lane_fixtures.py", "local_switches.py", "sparse_code.py", "switch_bounds.py")
         version = digest(json.dumps([
             sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
         ]).encode())
@@ -332,8 +342,9 @@ def main():
     functions = []
     for hx, pu, symbol, body in remaining[:BATCH_SIZE]:
         path = f"src/{symbol}.c"
+        bank_copy = pu == BANK_COPY_MATCHES.get(hx)
         source_closure(args.powered_repo, committed, path, files)
-        if not re.search(rb"\b" + symbol.encode() + rb"\s*\([^;{}]*\)\s*\{", files[path]):
+        if not bank_copy and not re.search(rb"\b" + symbol.encode() + rb"\s*\([^;{}]*\)\s*\{", files[path]):
             raise ValueError(f"Could not find the expected implementation in {path}")
         functions.append({
             "hunter_x_address": hx,
@@ -343,6 +354,7 @@ def main():
             "source": f"src/powered-up/{symbol}.c",
             "body_bytes": len(body),
             "psp_body_sha256": digest(body),
+            **({"bank_copy_reuse": True} if bank_copy else {}),
         })
 
     number = len(manifests) + 1
