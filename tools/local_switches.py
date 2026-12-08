@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from compare_builds import BASE
 from cop1_studies import any_branch, translate_cop1
 from leaf_studies import immediate_signed
-from switch_bounds import guarded_dispatches
+from switch_bounds import SIGNED_WORD, dispatch_shapes, fallthrough, guarded_dispatches, step
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,7 @@ class SwitchTables:
                       for pair in data_relocations if "address" in pair}
         tables = []
         guarded = set()
+        taken_prefixes = set()
         direct_entries = branch_targets | {
             (BASE + ((word & 0x03FFFFFF) << 2) - address) // 4
             for word in words if word >> 26 in (2, 3)
@@ -81,12 +82,68 @@ class SwitchTables:
             if identified is None:
                 identified = self._identify_scheduled(address, words, pc, data_pairs, direct_entries)
                 if identified is None:
+                    taken = self._identify_taken_range(address, words, pc, data_pairs)
+                    if taken is not None:
+                        table, entry, prefix = taken
+                        identified = table, entry
+                        taken_prefixes.update(prefix)
+                if identified is None:
                     return ()
             table, guard = identified
             guarded.update(range(guard + 1, pc + 2))
             tables.append(table)
-        incoming = direct_entries | {(target - address) // 4 for table in tables for target in table.targets}
-        return tuple(tables) if not incoming & guarded else ()
+        computed_entries = {(target - address) // 4 for table in tables for target in table.targets}
+        incoming = direct_entries | computed_entries
+        if incoming & guarded or computed_entries & taken_prefixes:
+            return ()
+        return tuple(tables)
+
+    def _identify_taken_range(self, address, words, jump, data_pairs):
+        if (address, jump) != (0x0881C8D8, 135) or words[127:129] != (0x03E00008, 0x27BD0030):
+            return None
+
+        # Two signed comparisons establish 0x80110300 < s1 <= 0x8011030b.
+        # The taken edge jumps past the earlier return and subtracts 0x80110301.
+        start, gate, entry = 106, 113, 129
+        if words[gate] >> 26 != 5 or gate + 1 + immediate_signed(words[gate] & 65535) != entry:
+            return None
+        protected = set(range(start + 1, gate + 2)) | set(range(entry, jump + 2))
+        relative = [(pc, pc + 1 + immediate_signed(word & 65535))
+                    for pc, word in enumerate(words) if any_branch(word)]
+        absolute = [(pc, (BASE + ((word & 0x03FFFFFF) << 2) - address) // 4)
+                    for pc, word in enumerate(words) if word >> 26 in (2, 3)]
+        if {edge for edge in relative + absolute if edge[1] in protected} != {(gate, entry)}:
+            return None
+
+        for shift, high, low, index in dispatch_shapes(words, jump):
+            bounds = [(0, 0), *([SIGNED_WORD] * 31)]
+            predicates = {}
+            pc = start
+            while pc <= gate:
+                # The fallthrough of the inverse condition means BNE took the edge.
+                word = words[pc] ^ (1 << 26) if pc == gate else words[pc]
+                condition = fallthrough(word, bounds, predicates)
+                if condition is None:
+                    if not step(word, bounds, predicates):
+                        break
+                    pc += 1
+                    continue
+                feasible, likely = condition
+                if not feasible or likely or not step(words[pc + 1], bounds, predicates):
+                    break
+                pc += 2
+            if pc <= gate or not all(step(word, bounds, predicates) for word in words[entry:shift]):
+                continue
+            if bounds[index] != (0, 10):
+                continue
+            table_address = data_pairs.get((high, low))
+            if table_address is None:
+                continue
+            targets = self.words_at(table_address, 11, address, address + 4 * len(words))
+            if targets:
+                scheduled = low if low != jump - 1 else None
+                return SwitchTable(jump, table_address, targets, scheduled), entry, protected
+        return None
 
     def _identify_scheduled(self, address, words, pc, data_pairs, incoming):
         for high, low, count, guard in guarded_dispatches(words, pc, incoming):

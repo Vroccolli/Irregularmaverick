@@ -27,7 +27,8 @@ from mapped_text import MappedText
 from lane_fixtures import lane_alias_offsets, overlapping_lanes
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
-from replay_scenarios import (BOUNDED_SUBTRACTION, BYTE_SELECTOR, GENERATED_NAN, NONFINITE_ADDITION,
+from replay_scenarios import (BOUNDED_BRANCH_PROOFS, BOUNDED_SUBTRACTION, BYTE_SELECTOR, GENERATED_NAN,
+                              NONFINITE_ADDITION, ONE_HOT_DISPATCH, ONE_HOT_DISPATCH_SHA256,
                               NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS,
                               byte_selector_cases, original_path_replays, profile_evidence)
 from reused_bank_check import BANK_COPY_MATCHES, check_reused_banks
@@ -722,6 +723,53 @@ def combined_entry_words(case, words, base):
 COMBINED_CASES = 192
 
 
+def bounded_branch_proofs(address, body):
+    if address not in BOUNDED_BRANCH_PROOFS:
+        return {}
+    expected, proofs = BOUNDED_BRANCH_PROOFS[address]
+    if digest(body) != expected:
+        raise ValueError(f"Original instructions differ from the bounded proof at {address:08x}")
+    return proofs
+
+
+def one_hot_dispatch_proofs(address, body, words, switches):
+    if address != ONE_HOT_DISPATCH:
+        return {}, frozenset()
+    if (digest(body) != ONE_HOT_DISPATCH_SHA256 or len(switches) != 1
+            or switches[0].word != 75 or len(switches[0].targets) != 8):
+        raise ValueError("Original instructions differ from the one-hot dispatch proof")
+
+    def no_memory(*args):
+        raise ValueError("Unexpected memory access before the one-hot dispatch")
+
+    # a2 starts at 1 and changes only by a 32-bit left shift before the loop repeats.
+    # The AND at word 59 can only produce zero or the one selected bit.
+    outcomes, reached = set(), set()
+    for mask in (0, *(1 << i for i in range(32))):
+        for intersection in (0, mask):
+            registers = [0] * 32
+            registers[5:7] = (intersection, mask)
+            pc = 59
+            for _ in range(30):
+                if pc == 71:
+                    reached.add(switches[0].targets[registers[4]])
+                    break
+                if not 59 <= pc <= 93:
+                    break
+                following = branch_step(words, pc, registers, no_memory, no_memory, outcomes, framed=True)
+                if following is None:
+                    execute_integer(words[pc], registers, no_memory, no_memory)
+                    following = pc + 1
+                pc = following
+            else:
+                raise ValueError("Unexpected loop before the one-hot dispatch")
+    fixed = {pc: False for pc in (77, 84, 90)}
+    if any((pc, False) not in outcomes or (pc, True) in outcomes for pc in fixed):
+        raise ValueError("The original one-hot dispatch reached a different branch direction")
+    excluded = frozenset((75, target) for target in switches[0].targets if target not in reached)
+    return fixed, excluded
+
+
 def check_direct_calls(library, direct_calls, loaded_data=None):
     callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
@@ -787,6 +835,10 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             instructions, known_jump_edges(address, switches, jumps),
             address in NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS.get(address),
         )
+        one_hot, excluded_switches = one_hot_dispatch_proofs(address, body, instructions, switches)
+        proofs = {**proofs, **one_hot, **bounded_branch_proofs(address, body)}
+        if excluded_switches:
+            destinations = {key: value for key, value in destinations.items() if key not in excluded_switches}
         byte_selector = address == BYTE_SELECTOR
         if byte_selector:
             proofs = {**proofs, 36: False}
@@ -1013,6 +1065,8 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                 if baseline:
                     image_fixtures.observe(index, expected_events)
             verify_branch_proofs(symbol, proofs, decisions, reachable)
+            if decisions & excluded_switches:
+                raise ValueError(f"{symbol} reached an excluded one-hot destination")
             if baseline:
                 field_fixtures.observe(index, decisions, seen_branches)
                 if decisions.predicates:
@@ -1695,6 +1749,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             address in NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS.get(address),
             bounded_subtraction=address == BOUNDED_SUBTRACTION,
         )
+        proofs = {**proofs, **bounded_branch_proofs(address, body)}
         required = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}
         if reachable is not None:
             required = {outcome for outcome in required if outcome[0] in reachable}

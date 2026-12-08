@@ -167,6 +167,16 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     if exits is None:
         return None
     epilogues, interiors = exits
+    explicit_entries = set(branches.values()) | set(jumps.values()) | {
+        target for destinations in switches.values() for target in destinations
+    }
+    for start, (restored, setup) in tuple(epilogues.items()):
+        # A likely branch can set v0 in its slot immediately before a shared return.
+        if (not restored and setup == start and start - 1 in branches
+                and start not in explicit_entries and words[start + 1] == 0x03E00008):
+            del epilogues[start]
+            epilogues[start + 1] = (restored, None)
+            interiors.remove(start + 1)
     # A control transfer can restore the first saved register in its delay slot
     # and enter at the next word. Emit both parts together on that path.
     split_exits = {
@@ -190,6 +200,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         return None
     saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg < 31}
     slots = {slot for _, slot in restores}
+    # A routine with a stack-saved link can use ra as a temporary between calls.
+    writable_registers = saved | {31: "gpr[31]"} if 31 in dict(restores) else saved
     if not frame and any(not valid_stack_access(words[pc + 1], frame, slots) for pc in epilogues):
         return None
     if any(pc != allocation and pc not in saves and pc not in epilogues and pc not in interiors
@@ -234,10 +246,10 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     def operation(pc, available):
         values = {reg: names[reg] for reg in available}
         if has_hilo(words[pc]):
-            return hilo_operation(words[pc], pc, values, saved)
+            return hilo_operation(words[pc], pc, values, writable_registers)
         code = [(pc + 1, words[pc])]
-        run = (translate_cop1(code, values, saved, saturating_trunc=saturating_trunc) if floating
-               else translate_run(code, values, saved))
+        run = (translate_cop1(code, values, writable_registers, saturating_trunc=saturating_trunc) if floating
+               else translate_run(code, values, writable_registers))
         if not run:
             return None
         emitted, declarations, _, _ = run

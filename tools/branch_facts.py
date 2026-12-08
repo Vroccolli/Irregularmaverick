@@ -37,6 +37,7 @@ class State:
     unsigned_spans: frozenset = frozenset()
     loaded_slots: frozenset = frozenset()
     slot_facts: frozenset = frozenset()
+    hi_limit: int | None = None
 
 
 def pair(left, right):
@@ -149,7 +150,7 @@ def hilo_update(word, state):
     op, rs, rt = word & 63, word >> 21 & 31, word >> 16 & 31
     left, right = state.bits[rs], state.bits[rt]
     if op == 17:
-        return update_state(state, hi=left)
+        return update_state(state, hi=left, hi_limit=None)
     if op == 19:
         return update_state(state, lo=left)
     a, b = constant(left), constant(right)
@@ -157,17 +158,18 @@ def hilo_update(word, state):
         if op == 24:
             a, b = (value if value < SIGN else value - (1 << 32) for value in (a, b))
         product = a * b
-        return update_state(state, hi=exact(product >> 32), lo=exact(product))
+        return update_state(state, hi=exact(product >> 32), lo=exact(product), hi_limit=None)
     if op == 27:
         numerator_min, numerator_max = low_high(left)
         divisor_min, divisor_max = low_high(right)
         if divisor_max:
-            remainder = interval_bits(0, min(numerator_max, divisor_max - 1))
+            limit = min(numerator_max, divisor_max - 1)
+            remainder = interval_bits(0, limit)
             quotient = interval_bits(numerator_min // divisor_max, numerator_max // max(1, divisor_min))
-            return update_state(state, hi=remainder, lo=quotient)
+            return update_state(state, hi=remainder, lo=quotient, hi_limit=limit if divisor_min else None)
     if op == 26 and left[0] & SIGN:
-        return update_state(state, hi=(SIGN, 0), lo=UNKNOWN)
-    return update_state(state, hi=UNKNOWN, lo=UNKNOWN)
+        return update_state(state, hi=(SIGN, 0), lo=UNKNOWN, hi_limit=None)
+    return update_state(state, hi=UNKNOWN, lo=UNKNOWN, hi_limit=None)
 
 
 def bitwise(op, left, right):
@@ -546,6 +548,8 @@ def step(word, state, unmapped_null=False, bounded_subtraction=False):
         elif low >= cutoff:
             value = ZERO
     span_override = None
+    if word >> 26 == 0 and word & 63 == 16 and state.hi_limit is not None and state.hi_limit < SIGN:
+        span_override = 0, state.hi_limit
     if word >> 26 == 17:
         fmt, fs, op = word >> 21 & 31, word >> 11 & 31, word & 63
         if fmt == 16 and op == 13:
@@ -823,8 +827,14 @@ def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch
                     state = advance(words[pc + 1], state)
                     if state is None:
                         return fallback, None
-                # Keep the selected branch's two outcomes independent after a join.
-                outcome = taken if pc == split_branch else partition
+                # Keep the selected outcomes independent after a join.
+                outcome = partition
+                if isinstance(split_branch, tuple) and pc in split_branch:
+                    marks = list(partition) if partition is not None else [None] * len(split_branch)
+                    marks[split_branch.index(pc)] = taken
+                    outcome = tuple(marks)
+                elif pc == split_branch:
+                    outcome = taken
                 successors.append((target if taken else pc + 2, outcome, state))
         for at, outcome, state in successors:
             if not 0 <= at < len(words):
@@ -845,6 +855,8 @@ def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch
                 state.unsigned_spans & existing.unsigned_spans,
                 state.loaded_slots & existing.loaded_slots,
                 state.slot_facts & existing.slot_facts,
+                (max(state.hi_limit, existing.hi_limit)
+                 if state.hi_limit is not None and existing.hi_limit is not None else None),
             )
             if existing != joined:
                 incoming[key] = joined
