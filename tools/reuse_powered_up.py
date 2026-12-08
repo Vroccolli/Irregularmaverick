@@ -12,6 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from call_studies import COP1_CALL_HEADER, CONTEXT_HEADER, HEADER as CALL_HEADER, call_candidates, call_source
+from call_control_flow import local_jump_evidence
 from compare_builds import BASE, psp_text
 from cop1_studies import HEADER as COP1_HEADER, cop1_source, reconstruct_cop1
 from coverage_scan import screen
@@ -37,11 +38,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def address_independent(body, switch_words=()):
+def address_independent(body, switch_words=(), local_jump_words=()):
     for offset, (word,) in enumerate(struct.iter_unpack("<I", body)):
         opcode = word >> 26
         rs = (word >> 21) & 31
-        if opcode in (2, 3) or (opcode == 0 and word & 63 == 9):
+        if opcode == 3 or (opcode == 2 and offset not in local_jump_words) or (opcode == 0 and word & 63 == 9):
             return False
         if opcode == 0 and word & 63 == 8 and rs != 31 and offset not in switch_words:
             return False
@@ -205,7 +206,7 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
             key = None
             if (floating or switches or layout or context in (EXTENDED_ARGUMENTS, FRAME_POINTER)
                     or any("target_register" in site for site in sites)
-                    or any(is_branch(word) for word, in struct.iter_unpack("<I", projected))):
+                    or any(word >> 26 == 2 or is_branch(word) for word, in struct.iter_unpack("<I", projected))):
                 switch_evidence = [table.evidence() for table in switches]
                 key = digest(json.dumps([address, sites, context, floating, digest(projected), switch_evidence,
                                          loaded_data is not None, layout.evidence() if layout else None],
@@ -381,6 +382,7 @@ def main():
             symbol = f"mhx_{address}"
             new_sources.append((symbol, statements, context, floating))
             original_bytes = layout.body(body) if layout else body
+            jumps = local_jump_evidence(tuple(word for word, in struct.iter_unpack("<I", body)), int(address, 16))
             functions.append({
                 "hunter_x_address": address,
                 "kind": "new",
@@ -395,6 +397,7 @@ def main():
                 **({FRAME_POINTER: True} if context == FRAME_POINTER else {}),
                 **({"cop1_call_context": True} if floating else {}),
                 **({"switch_tables": [table.evidence() for table in switches]} if switches else {}),
+                **({"local_jumps": jumps} if jumps else {}),
                 **({"code_ranges": layout.evidence()} if layout else {}),
                 **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}
                    if data_relocations else {}),

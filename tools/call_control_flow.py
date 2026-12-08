@@ -1,6 +1,7 @@
 """Reconstruct fixed-frame PSP callers with shared branch targets."""
 
 from functools import cache
+from compare_builds import BASE
 from cop1_studies import FP_CONDITION, any_branch, select_branch, translate_cop1
 from hilo_studies import HI, LO, has_hilo, hilo_operation
 from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, translate_run
@@ -9,22 +10,57 @@ from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branc
 LOOP_VISITS = 32
 
 
+def local_jump_targets(words, address):
+    return {pc: (BASE + ((word & 0x03FFFFFF) << 2) - address) // 4
+            for pc, word in enumerate(words) if word >> 26 == 2}
+
+
+def local_jump_evidence(words, address):
+    return [{"word": pc, "target": f"{address + 4 * target:08x}"}
+            for pc, target in local_jump_targets(words, address).items()]
+
+
+def frame_allocation(words, frame):
+    """Find a stack allocation scheduled after stack-independent setup."""
+    allocation = 0x27BD0000 | (-frame & 65535)
+    for pc, word in enumerate(words[:12]):
+        if word == allocation:
+            return pc
+        opcode, rs, rt, rd = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 11 & 31
+        if 29 in (rs, rt) or (opcode == 0 and rd == 29):
+            return None
+        if opcode == 0:
+            if word & 63 not in (0, 2, 3, 4, 6, 7, 10, 11, 33, 35, 36, 37, 38, 39, 42, 43):
+                return None
+        elif opcode not in (9, 10, 11, 12, 13, 14, 15, 32, 33, 35, 36, 37):
+            return None
+    return None
+
+
+def return_value_move(word):
+    rs, rt = word >> 21 & 31, word >> 16 & 31
+    return (word >> 26 == 0 and word & 0xFFFF in (0x1021, 0x1025)
+            and not (rs and rt) and (rs or rt) in (*range(16), 24, 25))
+
+
 def frame_epilogues(words, frame, restores):
     epilogues = {}
     interiors = set()
     for pc, word in enumerate(words):
         if word != 0x03E00008:
             continue
-        start = pc - len(restores)
+        move = pc - 1 if frame and pc and return_value_move(words[pc - 1]) else None
+        load_end = move if move is not None else pc
+        start = load_end - len(restores)
         if start < bool(frame) or pc + 1 >= len(words) or (frame and words[pc + 1] != (0x27BD0000 | frame)):
             return None
-        loads = words[start:pc]
+        loads = words[start:load_end]
         if any(word >> 21 != 0x8FBD0000 >> 21 for word in loads):
             return None
         restored = [(word >> 16 & 31, word & 65535) for word in loads]
         if dict(restored) != dict(restores) or start in interiors:
             return None
-        epilogues[start] = restored
+        epilogues[start] = restored, move
         interiors.update(range(start + 1, pc + 2))
     return epilogues, interiors
 
@@ -32,12 +68,17 @@ def frame_epilogues(words, frame, restores):
 def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indirect_call,
                       constant_branch, relocated_target, volatile, extended=False, switch_tables=()):
     words, frame, saves, restores, restore_start, calls = decoded
-    entry = int(bool(frame))
+    allocation = frame_allocation(words, frame) if frame else None
+    if frame and allocation is None:
+        return None
+    entry = int(allocation == 0)
+    jumps = local_jump_targets(words, address)
+    scope_end = len(words) - 1 if jumps or words[-2] != 0x03E00008 else restore_start
     branch_match = any_branch if floating else is_branch
     branch_decode = select_branch if floating else branch_condition
     translate = translate_cop1 if floating else translate_run
     branches = {pc: pc + 1 + immediate_signed(words[pc] & 65535)
-                for pc in range(entry, restore_start) if branch_match(words[pc])}
+                for pc in range(entry, scope_end + 1) if branch_match(words[pc])}
     switches = {table.word: sorted({(target - address) // 4 for target in table.targets})
                 for table in switch_tables}
     last_save = max(saves, default=entry - 1)
@@ -47,23 +88,25 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     if exits is None:
         return None
     epilogues, interiors = exits
-    controls = set(saves) | set(calls) | branches.keys() | switches.keys()
-    delays = {pc + 1 for pc in (*calls, *branches, *switches)}
+    controls = set(saves) | set(calls) | branches.keys() | switches.keys() | jumps.keys()
+    delays = {pc + 1 for pc in (*calls, *branches, *switches, *jumps)}
     protected = delays | interiors
-    targets = set(branches.values()) | {target for destinations in switches.values() for target in destinations}
+    targets = set(branches.values()) | set(jumps.values()) | {target for destinations in switches.values() for target in destinations}
     if (controls & (protected | epilogues.keys())
             or delays & epilogues.keys()
             or last_save >= min(epilogues)
-            or any(not last_save < target <= restore_start or target in protected for target in targets)
+            or any(not last_save < target <= scope_end or target in protected for target in targets)
+            or allocation not in (None, 0) and any(target <= allocation for target in targets)
+            or any(delay > scope_end and delay not in interiors for delay in delays)
             or any(pc + 2 in interiors for pc in (*calls, *branches))):
         return None
     saved = {reg: f"gpr[{reg}]" for reg, _ in restores if reg != 31}
     slots = {slot for _, slot in restores}
     if not frame and any(not valid_stack_access(words[pc + 1], frame, slots) for pc in epilogues):
         return None
-    if any(pc not in saves and pc not in epilogues and pc not in interiors
+    if any(pc != allocation and pc not in saves and pc not in epilogues and pc not in interiors
            and not valid_stack_access(word, frame, slots)
-           for pc, word in enumerate(words[entry:restore_start], entry)):
+           for pc, word in enumerate(words[entry:scope_end + 1], entry)):
         return None
 
     context = "in->base." if floating else "in->"
@@ -133,6 +176,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             return ((pc + 2, (available | writes(pc + 1) | volatile.keys()) - {31, HI, LO}),)
         if pc in switches:
             return [(target, available | writes(pc + 1)) for target in switches[pc]]
+        if pc in jumps:
+            return ((jumps[pc], available | writes(pc + 1)),)
         if pc in branches:
             fixed, likely = branch_profile(pc)
             after_slot = available | writes(pc + 1)
@@ -142,7 +187,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             if fixed is not True:
                 paths.append((pc + 2, available if likely else after_slot))
             return paths
-        return ((pc + 1, available if pc in saves else available | writes(pc)),)
+        return ((pc + 1, available if pc in saves or pc == allocation else available | writes(pc)),)
 
     # Intersect predecessor states until back edges no longer remove definitions.
     states = {entry: initial}
@@ -150,6 +195,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     while pending:
         pc = pending.pop()
         for at, available in successors(pc, states[pc]):
+            if not entry <= at <= scope_end or at in protected:
+                return None
             merged = available if at not in states else states[at] & available
             if states.get(at) != merged:
                 states[at] = merged
@@ -160,6 +207,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             labels.add(target)
     loop_heads = {target for pc, target in branches.items()
                   if pc in states and target <= pc and branch_profile(pc)[0] is not False}
+    labels.update(target for pc, target in jumps.items() if pc in states)
+    loop_heads.update(target for pc, target in jumps.items() if pc in states and target <= pc)
     for pc, targets in switches.items():
         if pc in states:
             labels.update(targets)
@@ -176,7 +225,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         out.extend(emitted)
         return True
 
-    for pc in range(entry, restore_start + 1):
+    for pc in range(entry, scope_end + 1):
         if pc not in states:
             continue
         available = states[pc].copy()
@@ -184,13 +233,18 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             statements.append(f"block_{pc}: ;")
         if pc in loop_heads:
             statements.append(f"if (++visits_{pc} > {LOOP_VISITS}u) abort();")
+        if pc == allocation:
+            continue
         if pc in epilogues:
+            restored, move = epilogues[pc]
             if not frame and not instruction(pc + 1, available, statements):
+                return None
+            statements.extend(f"(void)memory->read(memory->context, sp + {slot}u, 4u);"
+                              for _, slot in restored)
+            if move is not None and not instruction(move, available, statements):
                 return None
             if 2 not in available:
                 return None
-            statements.extend(f"(void)memory->read(memory->context, sp + {slot}u, 4u);"
-                              for _, slot in epilogues[pc])
             if floating:
                 statements.extend([
                     "memcpy(in->floating.fpr, fpr, sizeof fpr);",
@@ -213,6 +267,10 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             statements.extend(f"case 0x{address + 4 * target:08x}u: goto block_{target};"
                               for target in switches[pc])
             statements.extend(["default: abort();", "}"])
+        elif pc in jumps:
+            if not instruction(pc + 1, available, statements):
+                return None
+            statements.append(f"goto block_{jumps[pc]};")
         elif pc in branches:
             target = branches[pc]
             decoded_branch = branch_decode(words[pc], {reg: names[reg] for reg in available})

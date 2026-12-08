@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from branch_facts import proven_directions
-from call_control_flow import LOOP_VISITS
+from call_control_flow import LOOP_VISITS, local_jump_evidence, local_jump_targets
 from compare_builds import BASE, psp_text
 from coverage_scan import compare_native_calls
 from elf_data import ImageTrials, LoadedData
@@ -24,7 +24,7 @@ from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent,
 from sparse_code import read_sparse_ranges
 
 
-def original_at(elf, address, size, calls=None, data_relocations=(), layout=None):
+def original_at(elf, address, size, calls=None, data_relocations=(), layout=None, jumps=()):
     _, text_start, text, relocations, _ = elf
     virtual = int(address, 16) - BASE
     offset = virtual - text_start
@@ -35,11 +35,12 @@ def original_at(elf, address, size, calls=None, data_relocations=(), layout=None
     original = layout.materialize(text, BASE + text_start) if layout else text[offset:offset + size]
     moves = [(at - virtual, kind) for at, kind in relocations
              if virtual <= at < virtual + span_size and kind & 255 and (not layout or layout.owns(BASE + at))]
-    if calls is None and not data_relocations:
+    if calls is None and not data_relocations and not jumps:
         if moves:
             raise ValueError(f"{address} has a relocation")
     else:
         expected = [(call["word"] * 4, 4) for call in calls or () if "target_register" not in call]
+        expected.extend((jump["word"] * 4, 4) for jump in jumps)
         for pair in data_relocations:
             target = pair["target_segment"] << 16
             expected.extend(((pair["hi_word"] * 4, target | 5), (pair["lo_word"] * 4, target | 6)))
@@ -59,6 +60,14 @@ def original_at(elf, address, size, calls=None, data_relocations=(), layout=None
             target = BASE + (opcode << 2 & 0x0FFFFFFF)
             if call["type"] != 4 or opcode >> 26 != 3 or target != int(call["target"], 16):
                 raise ValueError(f"{address} does not call the recorded target")
+    instructions = tuple(word for word, in struct.iter_unpack("<I", original))
+    actual_jumps = local_jump_evidence(instructions, int(address, 16))
+    if actual_jumps != list(jumps):
+        raise ValueError(f"{address} differs from the recorded local jumps")
+    for pc, target in local_jump_targets(instructions, int(address, 16)).items():
+        if (not 0 <= target < len(instructions) or pc + 1 >= len(instructions)
+                or layout and not all(layout.owns(layout.entry + word * 4) for word in (pc, pc + 1, target))):
+            raise ValueError(f"{address} has a jump outside its owned instruction ranges")
     return original
 
 
@@ -99,16 +108,19 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
                 raise ValueError(f"{address} has inconsistent frame pointer evidence")
             data_relocations = row.get("data_relocations", ())
             switch_evidence = row.get("switch_tables", ())
+            jumps = row.get("local_jumps", ())
             layout = None
             if "code_ranges" in row:
                 layout = sparse_layouts.get(int(address, 16))
                 if (row["kind"] != "new" or calls is None or layout is None or layout.body_size != size
                         or sparse_digest != batch.get("sparse_ranges_sha256") or layout.evidence() != row["code_ranges"]):
                     raise ValueError(f"{address} does not match the pinned sparse range export")
-            original = original_at(hunter, address, size, calls, data_relocations, layout)
+            original = original_at(hunter, address, size, calls, data_relocations, layout, jumps)
             original_bytes = layout.body(original) if layout else original
             switch_words = {table["word"] for table in switch_evidence}
-            if digest(original_bytes) != row["psp_body_sha256"] or (not calls and not address_independent(original, switch_words)):
+            jump_words = {jump["word"] for jump in jumps}
+            if digest(original_bytes) != row["psp_body_sha256"] or (
+                    not calls and not address_independent(original, switch_words, jump_words)):
                 raise ValueError(f"Original body or control flow mismatch at {address}")
             if row["kind"] == "powered-up":
                 prior = original_at(powered, row["powered_up_address"], size)
@@ -392,6 +404,8 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             condition = execute_cop1(word, registers, fpr, condition, read, write)
 
     visits = dict.fromkeys(loop_targets, 0)
+    jumps = local_jump_targets(instructions, address)
+    visits.update({target: 0 for source, target in jumps.items() if target <= source})
     switch_targets = {table.word: set(table.targets) for table in switches}
     switch_loads = {table.word - 1: table for table in switches}
     selected_index = None
@@ -409,6 +423,14 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             displacement = int.from_bytes((instruction & 65535).to_bytes(2, "little"), "little", signed=True)
             offset = ((registers[1] + displacement) & MASK32) - table.address
             selected_index = (table.word, offset // 4) if 0 <= offset < 4 * len(table.targets) and offset % 4 == 0 else None
+        if pc in jumps:
+            target = jumps[pc]
+            if not 0 <= target < len(instructions) or pc + 1 >= len(instructions):
+                raise ValueError(f"{address:08x} has a jump outside the original function")
+            decisions.add((pc, True))
+            run(instructions[pc + 1], registers, read, write)
+            pc = target
+            continue
         if pc in switch_targets:
             target = registers[1]
             if target not in switch_targets[pc]:
@@ -571,9 +593,10 @@ def switch_profile(address, switches):
     return initial, destinations, backward
 
 
-def switch_edges(address, switches):
-    return tuple((table.word, tuple(sorted({(target - address) // 4 for target in table.targets})))
-                 for table in switches)
+def known_jump_edges(address, switches, jumps):
+    switch_targets = tuple((table.word, tuple(sorted({(target - address) // 4 for target in table.targets})))
+                           for table in switches)
+    return (*switch_targets, *((source, (target,)) for source, target in jumps.items()))
 
 
 def describe_control_outcome(pc, outcome):
@@ -676,10 +699,13 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             function.argtypes = [ctypes.POINTER(environment_type), ctypes.POINTER(inputs_type)]
             function.restype = ctypes.c_uint32
         branches, seeds = branch_fixture_values(body)
-        proofs = proven_directions(call_instruction_profile(body)[0], switch_edges(address, switches))
-        directions = required_branch_directions(body, branches, proofs) | destinations.keys()
+        instructions, loop_targets = call_instruction_profile(body)
+        jumps = local_jump_targets(instructions, address)
+        proofs = proven_directions(instructions, known_jump_edges(address, switches, jumps))
+        directions = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}
         seen_branches = set()
-        call_coverage = CallCoverage(address, evidence, cyclic=backward or bool(call_instruction_profile(body)[1]))
+        cyclic = backward or bool(loop_targets) or any(target <= pc for pc, target in jumps.items())
+        call_coverage = CallCoverage(address, evidence, cyclic=cyclic)
         tested = 0
         cases = [(*fixture, None, (), False) for fixture in fixtures]
         cases.extend((fixtures[0][0], 0x210000, 0x08402588, result, None, fields, False)
@@ -975,7 +1001,7 @@ def branch_source_is_unsigned_load(instructions, branch, register, branches):
 
 def required_branch_directions(original, branches, proofs=None):
     instructions, loop_targets = call_instruction_profile(original)
-    forward_only = not loop_targets
+    forward_only = not loop_targets and not any(word >> 26 == 2 for word in instructions)
     if proofs is None:
         proofs = proven_directions(instructions) if branches else {}
     directions = set()
@@ -1517,9 +1543,11 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         words = [word for word, in struct.iter_unpack("<I", body)]
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
-        proofs = proven_directions(tuple(words), switch_edges(address, switches)) if branches else {}
-        required = required_branch_directions(body, branches, proofs) | destinations.keys()
-        call_coverage = CallCoverage(address, evidence, cyclic=backward or bool(call_instruction_profile(body)[1]))
+        jumps = local_jump_targets(words, address)
+        proofs = proven_directions(tuple(words), known_jump_edges(address, switches, jumps)) if branches else {}
+        required = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}
+        cyclic = backward or bool(call_instruction_profile(body)[1]) or any(target <= pc for pc, target in jumps.items())
+        call_coverage = CallCoverage(address, evidence, cyclic=cyclic)
         seen_branches = set()
         if library is not None:
             function = getattr(library, symbol)
@@ -1614,6 +1642,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             yield from ((index, None, False, None, None) for index in range(combined_start, len(fixtures)))
             yield from field_fixtures.prioritized_trials(seen_branches, nearest=True)
             yield from predicates.prioritized_trials(seen_branches, nearest=True)
+            yield from field_fixtures.floating_trials(seen_branches)
+            yield from follow_up.follow_up_fields(seen_branches)
+            yield from mixed_inputs.follow_up_registers(seen_branches)
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]

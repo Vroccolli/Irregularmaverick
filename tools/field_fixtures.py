@@ -1,6 +1,8 @@
 """Vary input fields and call results when an original PSP branch lacks a witness."""
 
 from itertools import islice, zip_longest
+import math
+import struct
 
 
 MASK = 0xFFFFFFFF
@@ -164,6 +166,22 @@ class FieldFixtures:
                     for field, word in derived_mutations(operands, values_by_field, include_matches=True):
                         address, width = loaded_fields[field][0]
                         yield case, (address, width, word & ((1 << (width * 8)) - 1))
+                elif mode == "derived-float-fields":
+                    for (address, width), value in loaded_fields:
+                        if width == 4:
+                            for word in float_mutations(operands, value):
+                                yield case, (address, width, word)
+                elif mode == "derived-float-returns":
+                    for ordinal, registers in reversed(results):
+                        for reg, value in registers:
+                            if reg >= 32:
+                                for word in float_mutations(operands, value):
+                                    yield case, (ordinal, reg, word)
+                elif mode == "derived-float-entry":
+                    for reg, value in incoming:
+                        if reg >= 32:
+                            for word in float_mutations(operands, value):
+                                yield case, (reg, word)
                 elif mode == "call-fields":
                     for (ordinal, address, width), old in call_fields:
                         mask = (1 << (width * 8)) - 1
@@ -183,7 +201,7 @@ class FieldFixtures:
 
     def follow_up_fields(self, covered):
         """Vary a field while preserving a prior original replay's inputs."""
-        for mode in ("observed-fields", "fields", "derived-fields"):
+        for mode in ("observed-fields", "fields", "derived-fields", "derived-float-fields"):
             for (index, initial, loaded, returned, entry), added in self.supplemental(covered, limit=96, mode=mode):
                 previous = initial_overrides(initial)
                 if not previous:
@@ -192,14 +210,14 @@ class FieldFixtures:
                     yield index, (*previous, added), loaded, returned, entry
 
     def follow_up_registers(self, covered):
-        for mode in ("returns", "derived-returns"):
+        for mode in ("returns", "derived-returns", "derived-float-returns"):
             for (index, initial, loaded, returned, entry), override in self.supplemental(covered, limit=96, mode=mode):
                 previous = register_overrides(returned)
                 if not previous:
                     yield index, initial, loaded, override, entry
                 elif all(edit[:2] != override[:2] for edit in previous):
                     yield index, initial, loaded, (*previous, override), entry
-        for mode in ("entry", "derived-entry"):
+        for mode in ("entry", "derived-entry", "derived-float-entry"):
             for (index, initial, loaded, returned, entry), override in self.supplemental(covered, limit=96, mode=mode):
                 if entry is None:
                     yield index, initial, loaded, returned, override
@@ -214,6 +232,14 @@ class FieldFixtures:
         for mode in ("entry", "derived-entry"):
             for index, entry in self.supplemental(covered, limit=96, mode=mode, nearest=nearest):
                 yield index, None, False, None, entry
+
+    def floating_trials(self, covered):
+        for index, field in self.supplemental(covered, limit=96, mode="derived-float-fields"):
+            yield index, field, False, None, None
+        for index, returned in self.supplemental(covered, limit=96, mode="derived-float-returns"):
+            yield index, None, False, returned, None
+        for index, entry in self.supplemental(covered, limit=96, mode="derived-float-entry"):
+            yield index, None, False, None, entry
 
 
 def field_bytes(field):
@@ -275,3 +301,32 @@ def derived_mutations(operands, registers, include_matches=False):
                 candidate &= MASK
                 if candidate != word:
                     yield reg, candidate
+
+
+def finite_binary32(bits):
+    exponent = bits >> 23 & 255
+    if exponent == 255 or (not exponent and bits & 0x7FFFFF):
+        return None
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+
+def float_mutations(operands, old):
+    if operands is None or not operands[2]:
+        return
+    a, b, x = map(finite_binary32, (*operands[:2], old))
+    if None in (a, b, x):
+        return
+    seen = {old}
+    for source, target in ((a, b), (b, a)):
+        values = (x + (target - source),)
+        if source:
+            values = (*values, x * (target / source))
+        for value in values:
+            if not math.isfinite(value) or abs(value) > finite_binary32(0x7F7FFFFF):
+                continue
+            bits, = struct.unpack("<I", struct.pack("<f", value))
+            neighbors = (0x00800000, 0x80800000) if not bits & 0x7FFFFFFF else (bits - 1, bits + 1)
+            for candidate in (bits, *neighbors):
+                if candidate not in seen and finite_binary32(candidate) is not None:
+                    seen.add(candidate)
+                    yield candidate

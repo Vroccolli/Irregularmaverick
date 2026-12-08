@@ -101,9 +101,9 @@ class MappedText:
             if kind == 4:
                 target = BASE + ((raw & 0x03FFFFFF) << 2)
                 expected = (raw & 0xFC000000) | ((target >> 2) & 0x03FFFFFF)
-                if info != 4 or raw >> 26 != 3 or actual != expected:
+                if info != 4 or raw >> 26 not in (2, 3) or actual != expected:
                     return None
-                # The word interpreter already resolves Type-A JAL from the original field.
+                # The word interpreter resolves Type-A jumps from the original field.
                 continue
             if kind == 5:
                 if raw >> 21 != 0x3C000000 >> 21 or info >> 8 & 255:

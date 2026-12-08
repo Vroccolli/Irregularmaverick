@@ -2,7 +2,7 @@
 
 import struct
 
-from call_control_flow import control_flow_body
+from call_control_flow import control_flow_body, frame_allocation, local_jump_targets, return_value_move
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER
 
 from compare_builds import BASE
@@ -122,18 +122,22 @@ def valid_stack_access(word, frame, saved_slots):
 
 def decode_context(body):
     words = tuple(word for word, in struct.iter_unpack("<I", body))
-    if not 2 <= len(words) <= 512 or words[-2] != 0x03E00008:
+    if not 2 <= len(words) <= 1024:
         return None
-    if words[0] >> 16 != 0x27BD:
+    last_return = next((i for i in range(len(words) - 2, -1, -1) if words[i] == 0x03E00008), None)
+    if last_return is None:
+        return None
+    if words[last_return + 1] >> 16 != 0x27BD:
+        if words[0] >> 16 == 0x27BD:
+            return None
         if len(words) <= 192 and not any(map(is_link_call, words)):
-            return words, 0, {}, [], len(words) - 2, []
+            return words, 0, {}, [], last_return, []
         return None
-    if len(words) < 4 or words[-1] >> 16 != 0x27BD:
+    frame = words[last_return + 1] & 0xFFFF
+    allocation = frame_allocation(words, frame)
+    if not 8 <= frame <= 1024 or frame % 8 or allocation is None:
         return None
-    frame = words[-1] & 0xFFFF
-    if not 8 <= frame <= 1024 or frame % 8 or immediate_signed(words[0] & 0xFFFF) != -frame:
-        return None
-    restore_start = len(words) - 2
+    restore_start = last_return - int(last_return > 0 and return_value_move(words[last_return - 1]))
     restores = []
     while restore_start > 0:
         word = words[restore_start - 1]
@@ -147,13 +151,14 @@ def decode_context(body):
             or any(slot % 4 or slot + 4 > frame for slot in slots.values())):
         return None
     saves = {}
-    for pc, word in enumerate(words[1:restore_start], 1):
+    for pc, word in enumerate(words[allocation + 1:restore_start], allocation + 1):
         reg, slot = word >> 16 & 31, word & 65535
         if word >> 26 == 43 and word >> 21 & 31 == 29 and slots.get(reg) == slot:
             saves[pc] = (reg, slot)
-    calls = [pc for pc, word in enumerate(words[:restore_start]) if is_link_call(word)]
+    call_end = restore_start if last_return == len(words) - 2 else len(words)
+    calls = [pc for pc, word in enumerate(words[:call_end]) if is_link_call(word)]
     if (len(saves) != len(slots) or dict(saves.values()) != slots or len(calls) > 40
-            or calls and (31 not in slots or max(saves) >= calls[0] or calls[-1] + 1 >= restore_start
+            or calls and (31 not in slots or max(saves) >= calls[0] or calls[-1] + 1 >= call_end
                           or any(next_call - call < 2 for call, next_call in zip(calls, calls[1:])))):
         return None
     return words, frame, saves, restores, restore_start, calls
@@ -504,10 +509,14 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
             if f"{address:08x}" in excluded:
                 continue
             layout = layouts.get(address) if layouts else None
-            owned_words = (offset // 4 for offset in layout.byte_offsets()) if layout else range(len(words))
+            owned_words = tuple(offset // 4 for offset in layout.byte_offsets()) if layout else range(len(words))
+            jumps = local_jump_targets(words, address)
+            if any(pc not in owned_words or pc + 1 not in owned_words or target not in owned_words
+                   for pc, target in jumps.items()):
+                continue
             covered = [(i, moves[address - BASE + 4 * i]) for i in owned_words
                        if address - BASE + 4 * i in moves]
-            expected_calls = [(call, 4) for call in direct]
+            expected_calls = sorted((site, 4) for site in (*direct, *jumps))
             if [entry for entry in covered if entry[1] & 255 == 4] != expected_calls:
                 continue
             projected_body, data_relocations = body, []
@@ -524,11 +533,12 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
             switch_tables = (mapped.switch_tables.identify(address, projected_body, data_relocations)
                              if mapped and 0x00200008 in words else ())
             statements = (reconstruct_call(current_classic, address)
-                          if current_classic and not (floating or frame_pointer or switch_tables) else None)
+                          if current_classic and not (floating or frame_pointer or switch_tables or jumps) else None)
             expanded = statements is None
             if expanded and current_context:
                 multiple_exits = current_context[0].count(0x03E00008) > 1
-                if current_context[1] and not (multiple_exits or frame_pointer or switch_tables):
+                simple_frame = words[0] >> 16 == 0x27BD and words[-2] == 0x03E00008 and not return_value_move(words[-3])
+                if current_context[1] and simple_frame and not (multiple_exits or frame_pointer or switch_tables or jumps):
                     if not floating and not indirect:
                         statements = translate_context(current_context, address)
                     statements = statements or translate_conditional_context(current_context, address, floating)

@@ -93,6 +93,12 @@ game. Download the HTML and open it locally to inspect and filter the map.
   epilogue. Each epilogue must restore the same saved registers from the
   same stack slots. The comparison checks the memory reads in the order
   used by the epilogue reached on that fixture.
+  The checker also supports stack allocation after setup instructions that
+  do not use the stack pointer and a return-value move after register loads.
+- **Local jumps.** The checker verifies each direct jump's original
+  relocation and target inside the function's owned instruction ranges.
+  The C executes the PSP delay instruction before transferring control,
+  including jumps to and from blocks after an earlier return.
 - **Local switch tables.** The checker verifies the bounds check and
   table load in the original PSP instructions. It resolves every table
   entry from the executable's read-only data and relocation records.
@@ -140,6 +146,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   returns independently when the initial cases leave a call path uncovered.
   Floating comparisons also use binary32 values around the signed and
   unsigned 32-bit conversion boundaries.
+  Further fixtures vary finite binary32 inputs using the operands observed
+  at a comparison in the original executable.
 - **Relocated addresses.** Some direct-call routines construct data addresses
   from HI16 and LO16 instructions, including one high operand shared by
   multiple low operands. The checker resolves each pair using
@@ -197,7 +205,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 116 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 117 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
