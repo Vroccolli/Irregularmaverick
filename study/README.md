@@ -67,6 +67,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   and vary a second field without overlapping the first field's bytes.
   Follow-up cases can also preserve one of the tested register or memory
   changes while varying a different input.
+  For a branch that tests the result of an integer comparison, fixtures can
+  use the operands of that comparison to find the opposite outcome.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
@@ -138,6 +140,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   multiple low operands. The checker resolves each pair using
   the target ELF segment and signed low operand, then compares the result with
   Ghidra's loaded text. The same check applies to leaf routines without calls.
+  The checker also uses the original Type-A relocation order to resolve
+  several HI16 records that share a following LO16 record. It checks every
+  adjusted instruction against the pinned loaded text. [PPSSPP ELF loader](https://github.com/hrydgard/ppsspp/blob/master/Core/ELF/ElfReader.cpp)
   The manifest pins the original bytes, the resolved
   operands, and the projected instruction stream. Tests use those resolved
   addresses with mocked memory.
@@ -187,7 +192,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 113 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 114 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

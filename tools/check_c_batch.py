@@ -251,6 +251,37 @@ def execute_integer(word, registers, read, write):
         registers[destination] = value & MASK32
 
 
+def trace_integer_test(word, registers, tests):
+    opcode, rs, rt, rd = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 11 & 31
+    predicate = None
+    if opcode == 0:
+        function = word & 63
+        if function in (17, 19, 24, 25, 26, 27):
+            return
+        destination = rd
+        if function in (42, 43):
+            predicate = registers[rs], registers[rt], False
+        elif function in (0, 2, 3) and not (word >> 6 & 31):
+            predicate = tests.get(rt)
+        elif function in (33, 37, 38) and not (rs and rt):
+            predicate = tests.get(rs or rt)
+    elif opcode in (10, 11):
+        destination = rt
+        bound = struct.unpack("<h", struct.pack("<H", word & 65535))[0] & MASK32
+        predicate = registers[rs], bound, False
+    elif opcode in (9, 12, 13, 14, 15, 32, 33, 35, 36, 37) or (opcode == 17 and rs == 0):
+        destination = rt
+        if opcode in (9, 13, 14) and not word & 65535:
+            predicate = tests.get(rs)
+    else:
+        return
+    if destination:
+        if predicate is None:
+            tests.pop(destination, None)
+        else:
+            tests[destination] = predicate
+
+
 def branch_step(instructions, pc, registers, read, write, decisions, *, execute=execute_integer,
                 framed=False):
     word = instructions[pc]
@@ -273,6 +304,10 @@ def branch_step(instructions, pc, registers, read, write, decisions, *, execute=
     if isinstance(decisions, BranchTrace):
         compared_right = right if op in (4, 5, 20, 21) else 0
         decisions.compare(pc, taken, (left, compared_right, False))
+        if op in (4, 5, 20, 21) and not (rs and rt):
+            predicate = decisions.test_registers.get(rs or rt)
+            if predicate is not None:
+                decisions.predicates.setdefault((pc, taken), predicate)
     decisions.add((pc, taken))
     if taken or not (op >= 20 or (op == 1 and rt in (2, 3))):
         execute(instructions[pc + 1], registers, read, write)
@@ -346,6 +381,8 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
 
     def run(word, _registers, _read, _write):
         nonlocal condition
+        if isinstance(decisions, BranchTrace):
+            trace_integer_test(word, registers, decisions.test_registers)
         if fpr is None:
             execute_integer(word, registers, read, write)
         else:
@@ -653,6 +690,8 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                                       initial_tables, destinations, loaded_data.writable if loaded_data else None)
         follow_up = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
         mixed_inputs = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
+        predicates = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations,
+                                   loaded_data.writable if loaded_data else None, predicates=True)
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
@@ -674,11 +713,13 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                         for index, field in field_fixtures.supplemental(seen_branches, mode="derived-fields"))
             yield from ((index, field, False, None, None)
                         for index, field in field_fixtures.supplemental(seen_branches, mode="call-fields"))
-            yield from field_fixtures.nearest_trials(seen_branches)
+            yield from field_fixtures.prioritized_trials(seen_branches, nearest=True)
             yield from follow_up.follow_up_fields(seen_branches)
             yield from mixed_inputs.follow_up_fields(seen_branches)
             yield from follow_up.follow_up_registers(seen_branches)
             yield from mixed_inputs.follow_up_registers(seen_branches)
+            yield from predicates.prioritized_trials(seen_branches)
+            yield from predicates.prioritized_trials(seen_branches, nearest=True)
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
@@ -769,6 +810,8 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             verify_branch_proofs(symbol, proofs, decisions)
             if baseline:
                 field_fixtures.observe(index, decisions, seen_branches)
+                if decisions.predicates:
+                    predicates.observe(index, decisions, seen_branches)
             new_call_witness = call_coverage.observe(expected_events)
             has_new_coverage = new_call_witness or bool(decisions - seen_branches)
             if single and has_new_coverage:
@@ -1468,6 +1511,8 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                                       initial_tables, destinations, loaded_data.writable if loaded_data else None)
         follow_up = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
         mixed_inputs = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
+        predicates = FieldFixtures(required, field_fixtures.values, initial_tables, destinations,
+                                   loaded_data.writable if loaded_data else None, predicates=True)
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
@@ -1489,11 +1534,13 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                         for index, field in field_fixtures.supplemental(seen_branches, mode="derived-fields"))
             yield from ((index, field, False, None, None)
                         for index, field in field_fixtures.supplemental(seen_branches, mode="call-fields"))
-            yield from field_fixtures.nearest_trials(seen_branches)
+            yield from field_fixtures.prioritized_trials(seen_branches, nearest=True)
             yield from follow_up.follow_up_fields(seen_branches)
             yield from mixed_inputs.follow_up_fields(seen_branches)
             yield from follow_up.follow_up_registers(seen_branches)
             yield from mixed_inputs.follow_up_registers(seen_branches)
+            yield from predicates.prioritized_trials(seen_branches)
+            yield from predicates.prioritized_trials(seen_branches, nearest=True)
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
@@ -1607,6 +1654,8 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             verify_branch_proofs(symbol, proofs, decisions)
             if baseline:
                 field_fixtures.observe(i, decisions, seen_branches)
+                if decisions.predicates:
+                    predicates.observe(i, decisions, seen_branches)
             has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
             if single and has_new_coverage:
                 follow_up.observe((i, field, loaded, return_override, entry), decisions, seen_branches | decisions)

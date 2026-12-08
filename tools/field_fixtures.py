@@ -13,6 +13,8 @@ class BranchTrace(set):
         self.incoming = incoming
         self.offsets = {}
         self.operands = {}
+        self.predicates = {}
+        self.test_registers = {}
         self.returns = []
         self.loads = []
         self.floating_comparison = None
@@ -30,6 +32,8 @@ class BranchTrace(set):
         words = [(2, integer)] if isinstance(integer, int) else list(integer.items())
         words.extend((32 + lane, value) for lane, value in enumerate(floating))
         self.returns.append((len(self.events), len(self.returns), tuple(words)))
+        for register in (*range(1, 16), 24, 25, 31):
+            self.test_registers.pop(register, None)
 
     def load(self, address, width, value):
         self.loads.append((len(self.events), address, width, value))
@@ -46,12 +50,13 @@ def comparison_words(operands):
 
 
 class FieldFixtures:
-    def __init__(self, required, values, pinned=(), hints=None, writable=None):
+    def __init__(self, required, values, pinned=(), hints=None, writable=None, predicates=False):
         self.required = required
         self.values = tuple(dict.fromkeys(values))
         self.pinned = pinned
         self.hints = hints or {}
         self.writable = writable
+        self.predicates = predicates
         self.seeds = {}
         self.nearest = {}
 
@@ -60,7 +65,10 @@ class FieldFixtures:
             alternatives = ([(pc, not taken)] if isinstance(taken, bool) else
                             [outcome for outcome in self.hints if outcome[0] == pc and outcome[1] != taken])
             missing = [direction for direction in alternatives if direction in self.required and direction not in covered]
-            operands = trace.operands.get((pc, taken))
+            if self.predicates and (pc, taken) not in trace.predicates:
+                continue
+            observed = trace.predicates if self.predicates else trace.operands
+            operands = observed.get((pc, taken))
             distance = operand_distance(operands)
             usual = [direction for direction in missing if len(self.seeds.get(direction, ())) < 2]
             closer = [direction for direction in missing if distance is not None
@@ -192,15 +200,15 @@ class FieldFixtures:
                 if entry is None:
                     yield index, initial, loaded, returned, override
 
-    def nearest_trials(self, covered):
+    def prioritized_trials(self, covered, nearest=False):
         for mode in ("observed-fields", "fields", "derived-fields", "call-fields"):
-            for index, field in self.supplemental(covered, limit=96, mode=mode, nearest=True):
+            for index, field in self.supplemental(covered, limit=96, mode=mode, nearest=nearest):
                 yield index, field, False, None, None
         for mode in ("returns", "derived-returns"):
-            for index, returned in self.supplemental(covered, limit=96, mode=mode, nearest=True):
+            for index, returned in self.supplemental(covered, limit=96, mode=mode, nearest=nearest):
                 yield index, None, False, returned, None
         for mode in ("entry", "derived-entry"):
-            for index, entry in self.supplemental(covered, limit=96, mode=mode, nearest=True):
+            for index, entry in self.supplemental(covered, limit=96, mode=mode, nearest=nearest):
                 yield index, None, False, None, entry
 
 
