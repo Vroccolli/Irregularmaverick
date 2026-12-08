@@ -68,7 +68,10 @@ class SwitchTables:
                       for pair in data_relocations if "address" in pair}
         tables = []
         guarded = set()
-        direct_entries = None
+        direct_entries = branch_targets | {
+            (BASE + ((word & 0x03FFFFFF) << 2) - address) // 4
+            for word in words if word >> 26 in (2, 3)
+        }
         for pc, word in enumerate(words):
             if word != 0x00200008:
                 continue
@@ -76,18 +79,13 @@ class SwitchTables:
                 return ()
             identified = self._identify_one(address, words, pc, data_pairs)
             if identified is None:
-                if direct_entries is None:
-                    direct_entries = branch_targets | {
-                        (BASE + ((word & 0x03FFFFFF) << 2) - address) // 4
-                        for word in words if word >> 26 in (2, 3)
-                    }
                 identified = self._identify_scheduled(address, words, pc, data_pairs, direct_entries)
                 if identified is None:
                     return ()
             table, guard = identified
             guarded.update(range(guard + 1, pc + 2))
             tables.append(table)
-        incoming = branch_targets | {(target - address) // 4 for table in tables for target in table.targets}
+        incoming = direct_entries | {(target - address) // 4 for table in tables for target in table.targets}
         return tuple(tables) if not incoming & guarded else ()
 
     def _identify_scheduled(self, address, words, pc, data_pairs, incoming):
@@ -139,7 +137,7 @@ def find_unsigned_guard(words, branch_pc, index, condition):
     expected = (11 << 10) | (index << 5) | condition
     for pc in range(branch_pc - 1, max(-1, branch_pc - 9), -1):
         word = words[pc]
-        if word >> 16 == expected and 2 <= word & 65535 <= 64:
+        if word >> 16 == expected and 2 <= immediate_signed(word & 65535):
             return pc
         if not keeps_registers(word, (index, condition)):
             return None

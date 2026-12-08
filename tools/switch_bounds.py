@@ -23,7 +23,7 @@ def set_register(bounds, predicates, register, interval):
     if not register:
         return
     bounds[register] = interval
-    for condition, (selector, _, _) in tuple(predicates.items()):
+    for condition, (selector, *_) in tuple(predicates.items()):
         if register in (condition, selector):
             predicates.pop(condition)
 
@@ -38,7 +38,27 @@ def step(word, bounds, predicates):
     if opcode in (10, 11):
         set_register(bounds, predicates, rt, (0, 1))
         if rt and rt != rs:
-            predicates[rt] = (rs, immediate_signed(immediate), opcode == 11)
+            predicates[rt] = (rs, immediate_signed(immediate), opcode == 11, False)
+        return True
+    if opcode == 0 and word & 63 == 42:
+        left, right = bounds[rs], bounds[rt]
+        set_register(bounds, predicates, rd, (0, 1))
+        if left[0] == left[1] and right[0] != right[1] and rd not in (0, rt):
+            predicates[rd] = (rt, left[0], False, True)
+        elif right[0] == right[1] and left[0] != left[1] and rd not in (0, rs):
+            predicates[rd] = (rs, right[0], False, False)
+        return True
+    if opcode == 0 and word & 63 in (33, 35):
+        lo, hi = bounds[rs]
+        lower, upper = bounds[rt]
+        if word & 63 == 33:
+            lo, hi = lo + lower, hi + upper
+        else:
+            lo, hi = lo - upper, hi - lower
+        first, last = (lo + SIGN) >> 32, (hi + SIGN) >> 32
+        offset = first << 32
+        interval = (lo - offset, hi - offset) if first == last else SIGNED_WORD
+        set_register(bounds, predicates, rd, interval)
         return True
     if opcode == 9:
         offset = immediate_signed(immediate)
@@ -86,14 +106,17 @@ def fallthrough(word, bounds, predicates):
             return True, opcode >= 20
         condition = rs or rt
         if condition in predicates:
-            selector, bound, unsigned = predicates[condition]
+            selector, bound, unsigned, reversed_compare = predicates[condition]
             if unsigned:
                 # With a positive signed bound, negative words compare above it unsigned.
                 if bound <= 0 or equal_on_fallthrough:
                     return True, opcode >= 20
                 lo, hi = 0, bound - 1
             else:
-                lo, hi = (bound, SIGN - 1) if equal_on_fallthrough else (-SIGN, bound - 1)
+                if reversed_compare:
+                    lo, hi = (-SIGN, bound) if equal_on_fallthrough else (bound + 1, SIGN - 1)
+                else:
+                    lo, hi = (bound, SIGN - 1) if equal_on_fallthrough else (-SIGN, bound - 1)
             return restrict(bounds, selector, lo, hi), opcode >= 20
         if equal_on_fallthrough:
             return restrict(bounds, condition, 0, 0), opcode >= 20
@@ -159,7 +182,7 @@ def guarded_dispatches(words, jump, incoming):
             if any(start < target <= jump + 1 for target in incoming):
                 break
             bounds = bounded_fallthrough(words, start, shift, index)
-            if bounds is not None and bounds[0] == 0 and 1 <= bounds[1] < 64:
+            if bounds is not None and bounds[0] == 0 and 1 <= bounds[1]:
                 count = bounds[1] + 1
                 if count not in counts:
                     counts.add(count)

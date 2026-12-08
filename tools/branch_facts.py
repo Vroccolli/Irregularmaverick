@@ -17,6 +17,8 @@ BOOLEAN = (MASK ^ 1, 0)
 CONDITION = 64
 EMPTY = (ZERO,) + (UNKNOWN,) * 63 + (BOOLEAN,)
 FLOAT_COMPARISONS = {50: frozenset({0}), 60: frozenset({-1}), 62: frozenset({-1, 0})}
+INTEGER_LOAD_WIDTHS = {32: 1, 33: 2, 35: 4, 36: 1, 37: 2}
+STORE_WIDTHS = {40: 1, 41: 2, 43: 4, 57: 4}
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,9 @@ class State:
     unsigned_tests: frozenset = frozenset()
     scales: frozenset = frozenset()
     signed_spans: frozenset = frozenset()
+    unsigned_spans: frozenset = frozenset()
+    loaded_slots: frozenset = frozenset()
+    slot_facts: frozenset = frozenset()
 
 
 def pair(left, right):
@@ -77,7 +82,10 @@ def assign(state, register, value, source=None):
                         unsigned_tests=frozenset(test for test in state.unsigned_tests
                                                  if register not in test[:2]),
                         scales=frozenset(item for item in state.scales if register not in item[:2]),
-                        signed_spans=frozenset(item for item in state.signed_spans if register != item[0]))
+                        signed_spans=frozenset(item for item in state.signed_spans if register != item[0]),
+                        unsigned_spans=frozenset(item for item in state.unsigned_spans if register != item[0]),
+                        loaded_slots=frozenset(load for load in state.loaded_slots if register not in load[:2]),
+                        slot_facts=frozenset(fact for fact in state.slot_facts if register != fact[0]))
 
 
 def relate(state, rs, rt, same):
@@ -390,6 +398,26 @@ def affine_offsets(before, after, register, source, step):
     return update_state(after, offsets=frozenset(offsets))
 
 
+def unsigned_span(state, register):
+    low, high = low_high(state.bits[register])
+    if pair(register, 0) in state.different and high:
+        low = max(low, 1)
+    for reg, left, right in state.unsigned_spans:
+        if reg == register and max(low, left) <= min(high, right):
+            low, high = max(low, left), min(high, right)
+    return low, high
+
+
+def narrow_unsigned(state, register, low, high):
+    floor, ceiling = unsigned_span(state, register)
+    low, high = max(low, floor), min(high, ceiling)
+    if low > high:
+        return state
+    ranges = frozenset(item for item in state.unsigned_spans if item[0] != register)
+    state = update_state(state, unsigned_spans=ranges | {(register, low, high)})
+    return relate(state, register, 0, False) if low else state
+
+
 def signed_span(state, register):
     stored = next(((lo, hi) for reg, lo, hi in state.signed_spans if reg == register), None)
     if stored is not None:
@@ -425,11 +453,40 @@ def low_page_base(word):
     return None
 
 
-def step(word, state, unmapped_null=False):
+def slots_disjoint(state, first, second):
+    base, offset, width = first
+    other, displacement, size = second
+    delta = register_delta(state, base, other)
+    if delta is None:
+        return False
+    return {(delta + offset + i) & MASK for i in range(width)}.isdisjoint(
+        (displacement + i) & MASK for i in range(size)
+    )
+
+
+def remember_slot_conditions(state):
+    facts = {fact[:3]: fact[3] for fact in state.slot_facts}
+    for register, base, offset, width in state.loaded_slots:
+        nonzero = pair(register, 0) in state.different or bool(state.bits[register][1])
+        if nonzero or constant(state.bits[register]) == 0:
+            facts[base, offset, width] = nonzero
+    return update_state(state, slot_facts=frozenset((*slot, nonzero) for slot, nonzero in facts.items()))
+
+
+def step(word, state, unmapped_null=False, bounded_subtraction=False):
     if unmapped_null:
         base = low_page_base(word)
         if base and constant(state.bits[base]) != 0:
             state = relate(state, base, 0, False)
+    opcode = word >> 26
+    base, offset = word >> 21 & 31, immediate_signed(word & 65535)
+    if opcode in STORE_WIDTHS and (state.loaded_slots or state.slot_facts):
+        stored = base, offset, STORE_WIDTHS[opcode]
+        state = update_state(
+            state,
+            loaded_slots=frozenset(load for load in state.loaded_slots if slots_disjoint(state, stored, load[1:])),
+            slot_facts=frozenset(fact for fact in state.slot_facts if slots_disjoint(state, stored, fact[:3])),
+        )
     write = result(word, state.bits)
     if write is None:
         return None
@@ -441,6 +498,7 @@ def step(word, state, unmapped_null=False):
         if op in (16, 18):
             value = state.hi if op == 16 else state.lo
     comparison = None
+    strictly_ordered_subtraction = False
     if word >> 26 == 17 and word >> 21 & 31 == 16:
         left, right, operation = 32 + (word >> 11 & 31), 32 + (word >> 16 & 31), word & 63
         if register == CONDITION and operation in FLOAT_COMPARISONS:
@@ -453,6 +511,7 @@ def step(word, state, unmapped_null=False):
                 value = ZERO
         elif 32 <= register < CONDITION and operation == 1:
             orders = known_float_orders(state, left, right)
+            strictly_ordered_subtraction = bounded_subtraction and orders in ({-1}, {1})
             away_from_zero = bool((state.bits[left][1] | state.bits[right][1]) & ~SIGN)
             if orders == {-1}:
                 value = value[0] & ~SIGN, value[1] | SIGN
@@ -505,7 +564,15 @@ def step(word, state, unmapped_null=False):
         elif 0 <= cutoff <= low <= high:
             value = ZERO
     source = copy_source(word, state.bits) if 0 < register < 32 else None
+    loaded = (base, offset, INTEGER_LOAD_WIDTHS[opcode]) if register and opcode in INTEGER_LOAD_WIDTHS else None
+    slot_value = next((fact[3] for fact in state.slot_facts if fact[:3] == loaded), None) if loaded else None
+    if slot_value is False:
+        value = ZERO
     updated = assign(state, register, value, source)
+    if loaded and register != base:
+        updated = update_state(updated, loaded_slots=updated.loaded_slots | {(register, *loaded)})
+    if slot_value:
+        updated = relate(updated, register, 0, False)
     if 0 < register < 32:
         affine = affine_source(word, state, source)
         if affine is not None:
@@ -518,6 +585,15 @@ def step(word, state, unmapped_null=False):
             bit_span = low_high(value, signed=True)
             if span[0] > bit_span[0] - SIGN or span[1] < bit_span[1] - SIGN:
                 updated = update_state(updated, signed_spans=updated.signed_spans | {(register, *span)})
+    if 0 < register < 32:
+        if source is not None:
+            lo, hi = unsigned_span(state, source)
+            if lo or hi != MASK:
+                updated = narrow_unsigned(updated, register, lo, hi)
+        elif word >> 26 == 0 and word & 63 == 2 and not word >> 21 & 31:
+            lo, hi = unsigned_span(state, word >> 16 & 31)
+            shift = word >> 6 & 31
+            updated = narrow_unsigned(updated, register, lo >> shift, hi >> shift)
     if scale is not None and register != scale[0]:
         updated = update_state(updated, scales=updated.scales | {(register, *scale)})
     if register and word >> 26 == 11:
@@ -528,11 +604,17 @@ def step(word, state, unmapped_null=False):
     if register and not word >> 26 and word & 63 == 43:
         rs, rt = word >> 21 & 31, word >> 16 & 31
         if rs and rs != register and rs != rt:
-            lower, upper = low_high(state.bits[rt])
+            lower, upper = unsigned_span(state, rt)
             if upper:
                 updated = update_state(updated, unsigned_tests=updated.unsigned_tests | {(register, rs, lower, upper)})
     if comparison is not None:
         updated = update_state(updated, float_test=comparison)
+    if strictly_ordered_subtraction:
+        # A nonzero difference stays nonzero when the evaluator admits its finite result.
+        zero_lanes = (lane for lane in range(32, CONDITION)
+                      if lane != register and constant(updated.bits[lane]) in (0, SIGN))
+        exclusions = {(a, b, 0) for lane in zero_lanes for a, b in ((register, lane), (lane, register))}
+        updated = update_state(updated, float_exclusions=updated.float_exclusions | exclusions)
     return updated
 
 
@@ -628,12 +710,14 @@ def refine(word, state, taken):
             value = constant(refined.bits[flag])
             if value not in (0, 1):
                 continue
-            lo, hi = interval_bits(0, upper - 1) if value else interval_bits(lower, MASK)
+            bounds = (0, upper - 1) if value else (lower, MASK)
+            refined = narrow_unsigned(refined, value_register, *bounds)
+            lo, hi = interval_bits(*bounds)
             old_zero, old_one = refined.bits[value_register]
             if not (lo & old_one or hi & old_zero):
                 refined = update_state(refined, bits=replace(refined.bits, value_register,
                                                              (old_zero | lo, old_one | hi)))
-        return refined
+        return remember_slot_conditions(refined) if refined.loaded_slots else refined
     if opcode in (6, 7, 22, 23) and taken == (opcode in (7, 23)):
         return relate(refined, rs, 0, False)
     return refined
@@ -677,13 +761,18 @@ def literal_fallthrough_directions(words, switches):
 
 
 @lru_cache(maxsize=4096)
-def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch=None):
+def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch=None, *,
+                       bounded_subtraction=False):
     """Return fixed outcomes and the reachable instruction starts if analysis closed."""
     incoming = {(0, None): State(EMPTY)}
     pending = deque([(0, None)])
     outcomes = defaultdict(set)
     switches = dict(switch_edges)
     fallback = literal_fallthrough_directions(words, switches)
+
+    def advance(word, state):
+        return step(word, state, unmapped_null, bounded_subtraction)
+
     while pending:
         pc, partition = pending.popleft()
         if pc >= len(words):
@@ -694,12 +783,12 @@ def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch
         if kind == "return":
             continue
         if kind == "instruction":
-            after = step(word, before, unmapped_null)
+            after = advance(word, before)
             if after is None:
                 return fallback, None
             successors = ((pc + 1, partition, after),)
         elif pc in switches and pc + 1 < len(words) and flow_kind(words[pc + 1]) == "instruction":
-            after = step(words[pc + 1], before, unmapped_null)
+            after = advance(words[pc + 1], before)
             if after is None:
                 return fallback, None
             successors = tuple((target, partition, after) for target in switches[pc])
@@ -707,7 +796,7 @@ def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch
               or flow_kind(words[pc + 1]) != "instruction"):
             return fallback, None
         elif kind == "call":
-            after = step(words[pc + 1], assign(before, 31, UNKNOWN), unmapped_null)
+            after = advance(words[pc + 1], assign(before, 31, UNKNOWN))
             if after is None:
                 return fallback, None
             preserved = {0, *range(16, 24), 29, 30, *range(52, 64)}
@@ -721,6 +810,7 @@ def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch
                 unsigned_tests=frozenset(test for test in after.unsigned_tests if all(reg in preserved for reg in test[:2])),
                 scales=frozenset(item for item in after.scales if all(reg in preserved for reg in item[:2])),
                 signed_spans=frozenset(item for item in after.signed_spans if item[0] in preserved),
+                unsigned_spans=frozenset(item for item in after.unsigned_spans if item[0] in preserved),
             )),)
         else:
             likely = branch_mode(word)
@@ -730,7 +820,7 @@ def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch
                 outcomes[pc].add(taken)
                 state = refine(word, before, taken)
                 if taken or not likely:
-                    state = step(words[pc + 1], state, unmapped_null)
+                    state = advance(words[pc + 1], state)
                     if state is None:
                         return fallback, None
                 # Keep the selected branch's two outcomes independent after a join.
@@ -752,6 +842,9 @@ def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch
                 state.unsigned_tests & existing.unsigned_tests,
                 state.scales & existing.scales,
                 state.signed_spans & existing.signed_spans,
+                state.unsigned_spans & existing.unsigned_spans,
+                state.loaded_slots & existing.loaded_slots,
+                state.slot_facts & existing.slot_facts,
             )
             if existing != joined:
                 incoming[key] = joined

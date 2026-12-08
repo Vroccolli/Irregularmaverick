@@ -135,7 +135,7 @@ def decode_context(body):
     if release is None:
         if words[0] >> 16 == 0x27BD:
             return None
-        if len(words) <= 192 and not any(map(is_link_call, words)):
+        if not any(map(is_link_call, words)):
             return words, 0, {}, [], last_return, []
         return None
     frame = words[release] & 0xFFFF

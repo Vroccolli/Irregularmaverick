@@ -167,6 +167,15 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     if exits is None:
         return None
     epilogues, interiors = exits
+    # A control transfer can restore the first saved register in its delay slot
+    # and enter at the next word. Emit both parts together on that path.
+    split_exits = {
+        pc: target - 1 for pc, target in (branches | jumps).items()
+        if pc + 1 < len(words) and target - 1 in epilogues
+        and epilogues[target - 1][0] and words[pc + 1] == words[target - 1]
+    }
+    branches = {pc: split_exits.get(pc, target) for pc, target in branches.items()}
+    jumps = {pc: split_exits.get(pc, target) for pc, target in jumps.items()}
     controls = (saves.keys() - {delayed_save}) | set(calls) | branches.keys() | switches.keys() | jumps.keys()
     delays = {pc + 1 for pc in (*calls, *branches, *switches, *jumps)}
     protected = delays | interiors
@@ -352,7 +361,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
                               for target in switches[pc])
             statements.extend(["default: abort();", "}"])
         elif pc in jumps:
-            if not instruction(pc + 1, available, statements):
+            if pc not in split_exits and not instruction(pc + 1, available, statements):
                 return None
             statements.append(f"goto block_{jumps[pc]};")
         elif pc in branches:
@@ -369,6 +378,14 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             decision = f"take_branch_{pc}"
             if fixed is None:
                 statements.append(f"int {decision} = {expression};")
+            if pc in split_exits:
+                if fixed:
+                    statements.append(f"goto block_{target};")
+                else:
+                    statements.append(f"if ({decision}) goto block_{target};")
+                    if not likely and not instruction(pc + 1, available, statements):
+                        return None
+                continue
             if not likely or fixed:
                 if not instruction(pc + 1, available, statements):
                     return None

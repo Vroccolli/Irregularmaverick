@@ -102,8 +102,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   Known register differences are calculated modulo 2³², including when a
   pointer addition wraps. A callback clears facts about volatile registers.
   The checker carries bounds from unsigned comparisons into the selected
-  path. It also tracks signed load ranges and scaled subtraction when the
-  original instructions provide the necessary bounds. A manifest can keep
+  path and through logical right shifts. It also tracks signed load ranges,
+  scaled subtraction, and zero or nonzero values from repeat loads. The
+  latter facts survive a store only if the byte ranges are proven disjoint,
+  and every call clears them. A manifest can keep
   the two outcomes of one branch independent at later joins. It can also
   require that an original load or store complete without a null-base
   access into unmapped PSP memory. [PPSSPP memory map](https://github.com/hrydgard/ppsspp/blob/v1.17.1/Core/MemMap.cpp)
@@ -132,7 +134,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   do not use the stack pointer and a return-value move after register loads.
   Integer and COP1 registers can be restored in the same epilogue. A save
   can run in the first branch's delay slot when that slot executes on both
-  outcomes.
+  outcomes. A local transfer can also restore the first saved register in
+  its delay slot and enter the epilogue at the following instruction. The C
+  keeps the same stack-read order on that path.
 - **Local jumps.** The checker verifies each direct jump's original
   relocation and target inside the function's owned instruction ranges.
   The C executes the PSP delay instruction before transferring control,
@@ -142,7 +146,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   entry from the executable's read-only data and relocation records.
   It recognizes bounds checks separated from the dispatch by instructions
   that preserve the index and comparison result. It also checks signed
-  guards and index adjustments on the path into the table load. The replay
+  guards, including register comparisons, and index adjustments on the path
+  into the table load. The table length is checked against the available
+  relocated entries. The replay
   can vary the input that produced the original index to reach other targets.
   The fixtures supply those relocated words and require an original
   execution witness for every distinct destination before accepting C.
@@ -164,7 +170,7 @@ game. Download the HTML and open it locally to inspect and filter the map.
   incoming stack pointer and saved integer registers.
   Leaves without a local stack frame can use this comparison for incoming
   stack arguments, backward branches, and instructions in the return
-  delay slot.
+  delay slot, including routines longer than 192 instructions.
 - **Register-indirect calls.** The checker verifies the original JALR
   instruction and its target register. The C captures the register before
   writing the link and running the delay slot. Each recorded site must
@@ -197,6 +203,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   at a comparison in the original executable.
   The recorded zero-divide path compares the PSP's quiet NaN return bits
   when traps are disabled. [PSP hardware floating-point test results](https://raw.githubusercontent.com/hrydgard/pspautotests/master/tests/cpu/fpu/fpu_nan.expected)
+  A recorded addition path supplies a canonical quiet NaN to each operand
+  position and compares all four signed-infinity pairs. Another routine
+  uses the finite binary32 subtraction profile to establish that a strictly
+  ordered pair yields a nonzero difference in admitted cases.
 - **VFPU leaves.** The checker decodes the original scalar and quad
   transfers, dot products, matrix products, and matrix-vector transforms.
   Fixtures use the default VFPU prefixes, aligned accesses, and small
@@ -264,7 +274,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 122 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 123 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
