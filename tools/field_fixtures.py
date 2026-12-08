@@ -21,8 +21,12 @@ class BranchTrace(set):
         self.test_registers = {}
         self.origins = ({reg: WordOrigin("entry", (reg,), value) for reg, value in incoming}
                         if follow_sources else None)
+        self.store_origins = {}
+        self.last_writes = {}
+        self.memory_cursor = 0
         self.predicate_origins = {}
         self.source_replays = {}
+        self.switch_replays = {}
         self.indirect_origins = []
         self.saved_slots = set()
         self.returns = []
@@ -59,9 +63,38 @@ class BranchTrace(set):
         self.loads.append((len(self.events), address, width, value))
 
     def before_integer(self, word, registers, floating=None):
-        if self.origins is not None:
-            return instruction_origin(word, registers, self.origins, self.predicate_origins, floating)
-        return None
+        if self.origins is None:
+            return None
+        opcode = word >> 26
+        if opcode in (40, 41, 43, 57):
+            source = (word >> 16 & 31) + (32 if opcode == 57 else 0)
+            origin = self.origins.get(source)
+            if origin is not None:
+                width = {40: 1, 41: 2, 43: 4, 57: 4}[opcode]
+                if width < 4:
+                    origin = origin.through("and", (1 << (width * 8)) - 1, registers[source])
+                if origin is not None:
+                    self.store_origins[len(self.events)] = origin
+        return instruction_origin(word, registers, self.origins, self.predicate_origins, floating)
+
+    def loaded_origin(self, address, width, value, signed_load):
+        for offset in range(self.memory_cursor, len(self.events)):
+            kind, at, *detail = self.events[offset]
+            if kind == "write":
+                size = detail[0]
+                for byte in range(size):
+                    self.last_writes[(at + byte) & MASK] = (offset, at, size)
+        self.memory_cursor = len(self.events)
+        writers = {self.last_writes.get((address + byte) & MASK) for byte in range(width)}
+        raw = value & ((1 << (width * 8)) - 1)
+        if writers == {None}:
+            origin = WordOrigin("field", (address, width), raw)
+        elif len(writers) == 1:
+            offset, at, size = writers.pop()
+            origin = self.store_origins.get(offset) if (at, size) == (address, width) else None
+        else:
+            origin = None
+        return origin.through("sign-extend", width * 8, raw) if signed_load and origin is not None else origin
 
     def after_integer(self, update, registers, floating=None):
         if update is None:
@@ -72,10 +105,7 @@ class BranchTrace(set):
         if load is not None:
             address, width, signed_load = load
             value = registers[destination] if destination < 32 else floating[destination - 32]
-            raw = value & ((1 << (width * 8)) - 1)
-            origin = WordOrigin("field", (address, width), raw)
-            if signed_load:
-                origin = origin.through("sign-extend", width * 8, raw)
+            origin = self.loaded_origin(address, width, value, signed_load)
         if origin is None:
             self.origins.pop(destination, None)
         else:
@@ -100,7 +130,21 @@ class BranchTrace(set):
 
     def indirect_call(self, link, register, target):
         if self.origins is not None and register in self.origins:
-            self.indirect_origins.append((link, target, len(self.events), self.origins[register]))
+            self.indirect_origins.append((link, target, self.origins[register]))
+
+    def has_replays(self):
+        return bool(self.source_replays or self.switch_replays or self.indirect_origins)
+
+    def switch_dispatch(self, table, index, target, address_origin, displacement):
+        self.compare(table.word, target, (index, index, False))
+        if address_origin is None:
+            return
+        for entry, destination in enumerate(table.targets):
+            if destination == target:
+                continue
+            replay = address_origin.replay((table.address + 4 * entry - displacement) & MASK)
+            if replay is not None:
+                self.switch_replays.setdefault((table.word, target, destination), {}).setdefault(replay, None)
 
     def floating_test(self, left, right, floating):
         self.floating_comparison = floating[left], floating[right], True
@@ -144,7 +188,12 @@ class FieldFixtures:
             missing = [direction for direction in alternatives if direction in self.required and direction not in covered]
             replays = trace.source_replays.get((pc, taken)) if not self.predicates else None
             if replays:
-                self.record_source_trials(case, trace.events[:offset], missing, replays)
+                self.record_source_trials(case, missing, replays)
+            if not self.predicates and not isinstance(taken, bool):
+                for direction in missing:
+                    replays = trace.switch_replays.get((pc, taken, direction[1]))
+                    if replays:
+                        self.record_source_trials(case, (direction,), replays)
             if self.predicates and (pc, taken) not in trace.predicates:
                 continue
             observed = trace.predicates if self.predicates else trace.operands
@@ -213,16 +262,12 @@ class FieldFixtures:
                 for direction in closer:
                     self.nearest[direction] = distance, seed
 
-    def record_source_trials(self, case, events, missing, replays):
+    def record_source_trials(self, case, missing, replays):
         if not missing:
             return
-        written = {((address + index) & MASK) for kind, address, *detail in events if kind == "write"
-                   for index in range(detail[0])}
         for kind, replacement in replays:
-            if kind == "field":
-                touched = field_bytes(replacement)
-                if not (touched.isdisjoint(written) and touched.isdisjoint(self.pinned)):
-                    continue
+            if kind == "field" and not field_bytes(replacement).isdisjoint(self.pinned):
+                continue
             for direction in missing:
                 cases = self.from_sources.setdefault(direction, {})
                 witness = case, kind, replacement
@@ -233,14 +278,14 @@ class FieldFixtures:
                     cases[witness] = None
 
     def observe_indirect_sources(self, case, trace, pending_links, targets):
-        for link, observed, offset, origin in trace.indirect_origins:
+        for link, observed, origin in trace.indirect_origins:
             if link not in pending_links:
                 continue
             replays = (origin.replay(target) for target in targets if target != observed)
-            self.record_source_trials(case, trace.events[:offset], ((link, None),),
+            self.record_source_trials(case, ((link, None),),
                                       (replay for replay in replays if replay is not None))
 
-    def source_trials(self, covered, pending_links=(), follow_up=False, recent=False):
+    def source_trials(self, covered, pending_links=(), follow_up=False, recent=False, explore=False):
         directions = (*sorted(self.required - covered), *((link, None) for link in pending_links))
         lists = (tuple(self.from_sources.get(direction, ()))[32:][::-1] if recent
                  else tuple(self.from_sources.get(direction, ()))[:32] for direction in directions)
@@ -249,21 +294,22 @@ class FieldFixtures:
             index, field, loaded, returned, entry = case if follow_up else (case, None, False, None, None)
             if kind == "field":
                 previous = initial_overrides(field)
-                if field is not None and (not previous or len(previous) >= 3):
+                if field is not None and not previous:
                     continue
-                if any(not field_bytes(earlier).isdisjoint(field_bytes(replacement)) for earlier in previous):
+                if any(earlier[:2] != replacement[:2] and not field_bytes(earlier).isdisjoint(field_bytes(replacement))
+                       for earlier in previous):
                     continue
-                field = (*previous, replacement) if previous else replacement
+                field = combine_edits(previous, replacement, 2, 5 if explore else 3, explore)
+                if field is None:
+                    continue
             elif kind == "return":
-                previous = register_overrides(returned)
-                if len(previous) >= 2 or any(edit[:2] == replacement[:2] for edit in previous):
+                returned = combine_edits(register_overrides(returned), replacement, 2, 4 if explore else 2, explore)
+                if returned is None:
                     continue
-                returned = (*previous, replacement) if previous else replacement
             else:
-                previous = register_overrides(entry)
-                if len(previous) >= 2 or any(edit[0] == replacement[0] for edit in previous):
+                entry = combine_edits(register_overrides(entry), replacement, 1, 4 if explore else 2, explore)
+                if entry is None:
                     continue
-                entry = (*previous, replacement) if previous else replacement
             yield index, field, loaded, returned, entry
 
     def supplemental(self, covered, limit=192, mode="fields", nearest=False):
@@ -389,13 +435,15 @@ def field_bytes(field):
 
 
 def initial_overrides(field):
-    if field is None or len(field) in (4, 5):
+    if field is None:
         return ()
-    return field if isinstance(field[0], tuple) else (field,)
+    if isinstance(field[0], tuple):
+        return field
+    return (field,) if len(field) == 3 else ()
 
 
 def callback_override(field, ordinal, arguments):
-    if field is None or len(field) not in (4, 5) or field[3] != ordinal:
+    if field is None or isinstance(field[0], tuple) or len(field) not in (4, 5) or field[3] != ordinal:
         return None
     if len(field) == 5 and arguments[field[4]] != field[0]:
         return None
@@ -406,6 +454,31 @@ def register_overrides(edits):
     if edits is None:
         return ()
     return edits if isinstance(edits[0], tuple) else (edits,)
+
+
+def combine_edits(previous, replacement, key_words, limit, replace_existing):
+    for index, edit in enumerate(previous):
+        if edit[:key_words] == replacement[:key_words]:
+            if not replace_existing or edit == replacement:
+                return None
+            updated = (*previous[:index], replacement, *previous[index + 1:])
+            return updated[0] if len(updated) == 1 else updated
+    if len(previous) >= limit:
+        return None
+    return (*previous, replacement) if previous else replacement
+
+
+def repeated_source_trials(groups, covered, pending_links, guided):
+    """Try additional edits on the actual PSP states reached by earlier replays."""
+    for _ in range(3):
+        candidates = [case for group in groups for recent in (False, True)
+                      for case in group.source_trials(covered, pending_links(), follow_up=True, recent=recent, explore=True)
+                      if case not in guided]
+        if not candidates:
+            return
+        for case in islice(dict.fromkeys(candidates), 192):
+            guided.add(case)
+            yield case
 
 
 def operand_distance(operands):

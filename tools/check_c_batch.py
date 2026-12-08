@@ -17,7 +17,9 @@ from compare_builds import BASE, psp_text
 from coverage_scan import compare_native_calls
 from elf_data import ImageTrials, LoadedData
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, extra_arguments
-from field_fixtures import BranchTrace, FieldFixtures, callback_override, initial_overrides, register_overrides
+from field_fixtures import (
+    BranchTrace, FieldFixtures, callback_override, initial_overrides, register_overrides, repeated_source_trials,
+)
 from mapped_text import MappedText
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
@@ -419,7 +421,7 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
     jumps = local_jump_targets(instructions, address)
     visits.update({target: 0 for source, target in jumps.items() if target <= source})
     switch_targets = {table.word: set(table.targets) for table in switches}
-    switch_loads = {table.word - 1: table for table in switches}
+    switch_loads = {table.load_word: table for table in switches}
     selected_index = None
     for pc, targets in switch_targets.items():
         visits.update({(target - address) // 4: 0 for target in targets if target <= address + 4 * pc})
@@ -434,7 +436,9 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             table = switch_loads[pc]
             displacement = int.from_bytes((instruction & 65535).to_bytes(2, "little"), "little", signed=True)
             offset = ((registers[1] + displacement) & MASK32) - table.address
-            selected_index = (table.word, offset // 4) if 0 <= offset < 4 * len(table.targets) and offset % 4 == 0 else None
+            origin = decisions.origins.get(1) if decisions.origins is not None else None
+            selected_index = ((table, offset // 4, origin, displacement)
+                              if 0 <= offset < 4 * len(table.targets) and offset % 4 == 0 else None)
         if pc in jumps:
             target = jumps[pc]
             if not 0 <= target < len(instructions) or pc + 1 >= len(instructions):
@@ -447,9 +451,9 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             target = registers[1]
             if target not in switch_targets[pc]:
                 raise OutsideSwitchProfile()
-            if selected_index is not None and selected_index[0] == pc:
-                index = selected_index[1]
-                decisions.compare(pc, target, (index, index, False))
+            if selected_index is not None and selected_index[0].word == pc:
+                table, index, origin, displacement = selected_index
+                decisions.switch_dispatch(table, index, target, origin, displacement)
             selected_index = None
             decisions.add((pc, target))
             run(instructions[pc + 1], registers, read, write)
@@ -817,8 +821,13 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                     yield case
             for source_stage in (after_source, after_near):
                 for recent in (False, True):
-                    yield from source_stage.source_trials(seen_branches, call_coverage.pending_indirect_links(),
-                                                          follow_up=True, recent=recent)
+                    for case in source_stage.source_trials(seen_branches, call_coverage.pending_indirect_links(),
+                                                          follow_up=True, recent=recent):
+                        if case not in guided_trials:
+                            guided_trials.add(case)
+                            yield case
+            yield from repeated_source_trials((after_source, after_near), seen_branches,
+                                              call_coverage.pending_indirect_links, guided_trials)
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
@@ -906,8 +915,8 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             single = independent and field_count == 1
             pair = independent and field_count == 2
             mixed = field is None and sum((loaded, len(register_overrides(return_override)), len(register_overrides(entry)))) == 1
-            trace = baseline or single or mixed or pair
             case = index, field, loaded, return_override, entry
+            trace = baseline or single or mixed or pair or case in guided_trials
             follow_change = not baseline and trace and (case in guided_trials or followed_changes < 160)
             followed_changes += follow_change
             follow_sources = follow_change or (baseline and (combined is not None or index < 12 or index % 13 == 0))
@@ -931,7 +940,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             if baseline and follow_sources:
                 field_fixtures.observe_indirect_sources(index, decisions, call_coverage.pending_indirect_links(),
                                                         INDIRECT_WITNESSES)
-            if follow_change and (decisions.source_replays or decisions.indirect_origins):
+            if follow_change and decisions.has_replays():
                 replay_group = after_source if has_new_coverage else after_near
                 replay_group.observe(case, decisions, seen_branches | decisions)
                 replay_group.observe_indirect_sources(case, decisions, call_coverage.pending_indirect_links(), INDIRECT_WITNESSES)
@@ -1703,8 +1712,13 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                     yield case
             for source_stage in (after_source, after_near):
                 for recent in (False, True):
-                    yield from source_stage.source_trials(seen_branches, call_coverage.pending_indirect_links(),
-                                                          follow_up=True, recent=recent)
+                    for case in source_stage.source_trials(seen_branches, call_coverage.pending_indirect_links(),
+                                                          follow_up=True, recent=recent):
+                        if case not in guided_trials:
+                            guided_trials.add(case)
+                            yield case
+            yield from repeated_source_trials((after_source, after_near), seen_branches,
+                                              call_coverage.pending_indirect_links, guided_trials)
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
@@ -1817,8 +1831,8 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             single = independent and field_count == 1
             pair = independent and field_count == 2
             mixed = field is None and sum((loaded, len(register_overrides(return_override)), len(register_overrides(entry)))) == 1
-            trace = baseline or single or mixed or pair
             case = i, field, loaded, return_override, entry
+            trace = baseline or single or mixed or pair or case in guided_trials
             follow_change = not baseline and trace and (case in guided_trials or followed_changes < 160)
             followed_changes += follow_change
             follow_sources = follow_change or (baseline and (combined is not None or i < 12 or i % 13 == 0))
@@ -1843,7 +1857,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             if baseline and follow_sources:
                 field_fixtures.observe_indirect_sources(i, decisions, call_coverage.pending_indirect_links(),
                                                         INDIRECT_WITNESSES)
-            if follow_change and (decisions.source_replays or decisions.indirect_origins):
+            if follow_change and decisions.has_replays():
                 replay_group = after_source if has_new_coverage else after_near
                 replay_group.observe(case, decisions, seen_branches | decisions)
                 replay_group.observe_indirect_sources(case, decisions, call_coverage.pending_indirect_links(), INDIRECT_WITNESSES)

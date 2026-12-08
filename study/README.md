@@ -77,6 +77,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   The checker traces supported integer and binary32 calculations back to
   entry registers, memory reads, or mock returns. It uses those inputs to
   build additional cases for branch outcomes and indirect call targets.
+  The trace can follow a value through an exact-width store and reload.
+  When an earlier replay reaches a new state, another replay can preserve
+  its field and register changes and mocked return values while varying a
+  later input.
   Each new case runs through the original PSP instructions and compiled C.
   A callback fixture can write through an observed pointer argument to a
   field read by its caller. The checker excludes the caller's saved
@@ -116,8 +120,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   table load in the original PSP instructions. It resolves every table
   entry from the executable's read-only data and relocation records.
   It recognizes bounds checks separated from the dispatch by instructions
-  that preserve the index and comparison result. It tracks the index
-  actually used in the original execution to find cases for other targets.
+  that preserve the index and comparison result. It also checks signed
+  guards and index adjustments on the path into the table load. The replay
+  can vary the input that produced the original index to reach other targets.
   The fixtures supply those relocated words and require an original
   execution witness for every distinct destination before accepting C.
 - **Disjoint function ranges.** The optional `hunter-x-sparse-ranges.csv`
@@ -218,7 +223,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 118 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 119 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

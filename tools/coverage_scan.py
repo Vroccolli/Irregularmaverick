@@ -23,11 +23,11 @@ def run_worker(request):
 
 
 def serialized_switches(switches):
-    return [(table.word, table.address, table.targets) for table in switches]
+    return [(table.word, table.address, table.targets, table.scheduled_load) for table in switches]
 
 
 def parsed_switches(switches):
-    return tuple(SwitchTable(word, address, tuple(targets)) for word, address, targets in switches)
+    return tuple(SwitchTable(word, address, tuple(targets), *load) for word, address, targets, *load in switches)
 
 
 def original_coverage(tasks, loaded_data):

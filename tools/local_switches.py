@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from compare_builds import BASE
 from cop1_studies import any_branch, translate_cop1
 from leaf_studies import immediate_signed
+from switch_bounds import guarded_dispatches
 
 
 @dataclass(frozen=True)
@@ -13,12 +14,18 @@ class SwitchTable:
     word: int
     address: int
     targets: tuple
+    scheduled_load: int | None = None
+
+    @property
+    def load_word(self):
+        return self.word - 1 if self.scheduled_load is None else self.scheduled_load
 
     def evidence(self):
         return {
             "word": self.word,
             "address": f"{self.address:08x}",
             "targets": [f"{target:08x}" for target in self.targets],
+            **({"load_word": self.scheduled_load} if self.scheduled_load is not None else {}),
         }
 
 
@@ -61,6 +68,7 @@ class SwitchTables:
                       for pair in data_relocations}
         tables = []
         guarded = set()
+        direct_entries = None
         for pc, word in enumerate(words):
             if word != 0x00200008:
                 continue
@@ -68,12 +76,29 @@ class SwitchTables:
                 return ()
             identified = self._identify_one(address, words, pc, data_pairs)
             if identified is None:
-                return ()
+                if direct_entries is None:
+                    direct_entries = branch_targets | {
+                        (BASE + ((word & 0x03FFFFFF) << 2) - address) // 4
+                        for word in words if word >> 26 in (2, 3)
+                    }
+                identified = self._identify_scheduled(address, words, pc, data_pairs, direct_entries)
+                if identified is None:
+                    return ()
             table, guard = identified
             guarded.update(range(guard + 1, pc + 2))
             tables.append(table)
         incoming = branch_targets | {(target - address) // 4 for table in tables for target in table.targets}
         return tuple(tables) if not incoming & guarded else ()
+
+    def _identify_scheduled(self, address, words, pc, data_pairs, incoming):
+        for high, low, count, guard in guarded_dispatches(words, pc, incoming):
+            table_address = data_pairs.get((high, low))
+            if table_address is None:
+                continue
+            targets = self.words_at(table_address, count, address, address + 4 * len(words))
+            if targets:
+                return SwitchTable(pc, table_address, targets, low if low != pc - 1 else None), guard
+        return None
 
     def _identify_one(self, address, words, pc, data_pairs):
         branch_pc = pc - 6
