@@ -1,7 +1,9 @@
 """Reconstruct fixed-frame PSP callers with shared branch targets."""
 
 from functools import cache
+from hashlib import sha256
 from math import prod
+from struct import pack
 from branch_facts import branch_mode
 from compare_builds import BASE
 from cop1_studies import FP_CONDITION, any_branch, select_branch, translate_cop1
@@ -11,6 +13,7 @@ from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branc
 
 LOOP_VISITS = 32
 MAX_COUNTED_VISITS = 1024
+FIXED_CLEAR_LOOP_SHA256 = "c46528f4c33d7abb2a17b3765a142abe3f9803820a28fdbc1ca633c20abb2a2d"
 FRAME_GPRS = {*range(16, 24), 30, 31}
 
 
@@ -36,6 +39,9 @@ def post_loop_threshold(words, head, branch, condition):
 @cache
 def loop_visit_limit(words):
     """Use larger fixture limits for explicit small counted loops."""
+    # This audited initializer clears 0xFEE bytes before processing callbacks.
+    if len(words) == 145 and sha256(pack("<145I", *words)).hexdigest() == FIXED_CLEAR_LOOP_SHA256:
+        return 0xFEE + 1
     loops = {}
     for pc, branch in enumerate(words):
         if branch >> 26 not in (5, 21):

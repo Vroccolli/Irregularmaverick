@@ -29,7 +29,7 @@ from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
 from replay_scenarios import (BOUNDED_BRANCH_PROOFS, BOUNDED_SUBTRACTION, BYTE_SELECTOR, GENERATED_NAN_WORDS,
                               NONFINITE_ADDITION, NONFINITE_SELF_ADDITION, ONE_HOT_DISPATCH, ONE_HOT_DISPATCH_SHA256,
-                              NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS,
+                              NULL_PAGE_ROUTINES, PRUNED_BRANCH_PROOFS, SPLIT_BRANCH_WORDS,
                               byte_selector_cases, original_path_replays, profile_evidence)
 from reused_bank_check import BANK_COPY_MATCHES, check_reused_banks
 from sparse_code import read_sparse_ranges
@@ -834,12 +834,14 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         branches, seeds = branch_fixture_values(body)
         instructions, loop_targets = call_instruction_profile(body)
         jumps = local_jump_targets(instructions, address)
+        bounded = bounded_branch_proofs(address, body)
         proofs, reachable = control_flow_facts(
             instructions, known_jump_edges(address, switches, jumps),
             address in NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS.get(address),
+            forced_directions=tuple(bounded.items()) if address in PRUNED_BRANCH_PROOFS else (),
         )
         one_hot, excluded_switches = one_hot_dispatch_proofs(address, body, instructions, switches)
-        proofs = {**proofs, **one_hot, **bounded_branch_proofs(address, body)}
+        proofs = {**proofs, **one_hot, **bounded}
         if excluded_switches:
             destinations = {key: value for key, value in destinations.items() if key not in excluded_switches}
         byte_selector = address == BYTE_SELECTOR
@@ -1747,13 +1749,14 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
         jumps = local_jump_targets(words, address)
+        bounded = bounded_branch_proofs(address, body)
         proofs, reachable = control_flow_facts(
             tuple(words), known_jump_edges(address, switches, jumps),
             address in NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS.get(address),
             bounded_subtraction=address == BOUNDED_SUBTRACTION,
-            forced_directions=tuple(bounded_branch_proofs(address, body).items()) if address == 0x0887B99C else (),
+            forced_directions=tuple(bounded.items()) if address in PRUNED_BRANCH_PROOFS else (),
         )
-        proofs = {**proofs, **bounded_branch_proofs(address, body)}
+        proofs = {**proofs, **bounded}
         required = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}
         if reachable is not None:
             required = {outcome for outcome in required if outcome[0] in reachable}
