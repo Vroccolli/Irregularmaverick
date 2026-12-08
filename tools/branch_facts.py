@@ -384,6 +384,29 @@ def flow_kind(word):
     return "instruction"
 
 
+def literal_fallthrough_directions(words, switches):
+    """Prove short branch guards when every entry executes the preceding word."""
+    branches = {pc: pc + 1 + immediate_signed(word & 65535)
+                for pc, word in enumerate(words) if branch_mode(word) is not None}
+    if any(flow_kind(word) == "unknown" and pc not in switches for pc, word in enumerate(words)):
+        return {}
+    targets = set(branches.values()) | {target for destinations in switches.values() for target in destinations}
+    fixed = {}
+    for pc in branches:
+        if not pc or pc in targets or flow_kind(words[pc - 1]) != "instruction":
+            continue
+        if pc >= 2:
+            origin = words[pc - 2]
+            if branch_mode(origin) or flow_kind(origin) == "call" or pc - 2 in switches:
+                continue
+        before = step(words[pc - 1], State(EMPTY))
+        if before is not None:
+            options = possible(words[pc], before)
+            if len(options) == 1:
+                fixed[pc] = options[0]
+    return fixed
+
+
 @lru_cache(maxsize=4096)
 def proven_directions(words, switch_edges=()):
     """Return branch outcomes that follow from all paths through the known code."""
@@ -391,10 +414,11 @@ def proven_directions(words, switch_edges=()):
     pending = deque([0])
     outcomes = defaultdict(set)
     switches = dict(switch_edges)
+    fallback = literal_fallthrough_directions(words, switches)
     while pending:
         pc = pending.popleft()
         if pc >= len(words):
-            return {}
+            return fallback
         word = words[pc]
         before = incoming[pc]
         kind = flow_kind(word)
@@ -403,20 +427,20 @@ def proven_directions(words, switch_edges=()):
         if kind == "instruction":
             after = step(word, before)
             if after is None:
-                return {}
+                return fallback
             successors = ((pc + 1, after),)
         elif pc in switches and pc + 1 < len(words) and flow_kind(words[pc + 1]) == "instruction":
             after = step(words[pc + 1], before)
             if after is None:
-                return {}
+                return fallback
             successors = tuple((target, after) for target in switches[pc])
         elif (kind == "unknown" or pc + 1 >= len(words)
               or flow_kind(words[pc + 1]) != "instruction"):
-            return {}
+            return fallback
         elif kind == "call":
             after = step(words[pc + 1], assign(before, 31, UNKNOWN))
             if after is None:
-                return {}
+                return fallback
             preserved = {0, *range(16, 24), 29, 30, *range(52, 64)}
             clobbered = tuple(after.bits[reg] if reg in preserved else UNKNOWN for reg in range(CONDITION))
             successors = ((pc + 2, State(
@@ -434,11 +458,11 @@ def proven_directions(words, switch_edges=()):
                 if taken or not likely:
                     state = step(words[pc + 1], state)
                     if state is None:
-                        return {}
+                        return fallback
                 successors.append((target if taken else pc + 2, state))
         for at, state in successors:
             if not 0 <= at < len(words):
-                return {}
+                return fallback
             existing = incoming.get(at)
             joined = state if existing is None else State(
                 tuple((left[0] & right[0], left[1] & right[1]) for left, right in zip(state.bits, existing.bits)),
@@ -447,4 +471,4 @@ def proven_directions(words, switch_edges=()):
             if existing != joined:
                 incoming[at] = joined
                 pending.append(at)
-    return {pc: next(iter(choices)) for pc, choices in outcomes.items() if len(choices) == 1}
+    return {**fallback, **{pc: next(iter(choices)) for pc, choices in outcomes.items() if len(choices) == 1}}

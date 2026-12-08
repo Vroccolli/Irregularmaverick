@@ -17,7 +17,7 @@ from compare_builds import BASE, psp_text
 from coverage_scan import compare_native_calls
 from elf_data import ImageTrials, LoadedData
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, extra_arguments
-from field_fixtures import BranchTrace, FieldFixtures, initial_overrides
+from field_fixtures import BranchTrace, FieldFixtures, initial_overrides, register_overrides
 from mapped_text import MappedText
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
@@ -593,6 +593,31 @@ def replace_fixture_word(words, index, value):
     return (*words[:index], value, *words[index + 1:])
 
 
+def mock_register_changes(edits):
+    calls = {}
+    for ordinal, register, value in register_overrides(edits):
+        calls.setdefault(ordinal, {})[register] = value
+    return calls
+
+
+def fixture_choice(words, case, position):
+    key = ((position ^ (case + 1) * 0x9E3779B1) * 0x7FEB352D) & MASK32
+    key ^= key >> 16
+    return words[key % len(words)]
+
+
+def combined_entry_words(case, words, base):
+    varied = tuple(fixture_choice(words, case, register) for register in ENTRY_REGISTERS)
+    if case % 3 == 0:
+        return base[:2] + varied[2:]
+    if case % 3 == 1:
+        return base[:1] + varied[1:3] + base[3:]
+    return varied
+
+
+COMBINED_CASES = 192
+
+
 def check_direct_calls(library, direct_calls, loaded_data=None):
     callback = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                                ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
@@ -688,6 +713,12 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                              for result in (0, 1))
         field_fixtures = FieldFixtures(directions, branch_input_words(call_instruction_profile(body)[0]),
                                       initial_tables, destinations, loaded_data.writable if loaded_data else None)
+        combined_start = len(cases)
+        if directions:
+            cases.extend((combined_entry_words(i, field_fixtures.values or (0, 1), fixtures[0][0]),
+                          0x210000, 0x08402588, 0, None, (), True) for i in range(COMBINED_CASES))
+        combined_memory = (0, 0, 1, 1, *INDIRECT_WITNESSES[:3], *field_fixtures.values[:24])
+        combined_returns = (0, 0, 1, 1, 2, 4, MASK32, *INDIRECT_WITNESSES[:3], *field_fixtures.values[:12])
         follow_up = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
         mixed_inputs = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
         predicates = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations,
@@ -698,7 +729,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
-            yield from ((index, None, False, None, None) for index in range(len(cases)))
+            yield from ((index, None, False, None, None) for index in range(combined_start))
             yield from ((index, field, False, None, None)
                         for index, field in field_fixtures.supplemental(seen_branches))
             yield from ((index, None, False, result, None)
@@ -727,9 +758,14 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             yield from predicate_follow_up.follow_up_registers(seen_branches)
             yield from after_pair.follow_up_fields(seen_branches)
             yield from after_pair.follow_up_registers(seen_branches)
+            yield from ((index, None, False, None, None) for index in range(combined_start, len(cases)))
+            yield from field_fixtures.prioritized_trials(seen_branches, nearest=True)
+            yield from predicates.prioritized_trials(seen_branches, nearest=True)
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
+            combined = index - combined_start if index >= combined_start else None
+            mock_changes = mock_register_changes(return_override)
             extra = extra_arguments(inputs, index) if extended else ()
             saved = tuple((inputs[0] + reg * 0x1010101) & MASK32 for reg in saved_registers)
             if entry is not None:
@@ -764,7 +800,11 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                         if byte is None and loaded:
                             byte = loaded_data.byte(address_byte)
                         if byte is None:
-                            byte = ((at + lane) >> 2 ^ 0x6E) & 255 if fill is None else (fill >> (lane * 8)) & 255
+                            if combined is not None:
+                                word = fixture_choice(combined_memory, combined, address_byte >> 2)
+                                byte = (word >> ((address_byte & 3) * 8)) & 255
+                            else:
+                                byte = ((at + lane) >> 2 ^ 0x6E) & 255 if fill is None else (fill >> (lane * 8)) & 255
                         value |= byte << (8 * lane)
                     if trace is not None:
                         trace.load(at, width, value)
@@ -780,22 +820,24 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                     events.append(("call", target, link, stack, tuple(arguments)))
                     # The bounded mock performs one visible write outside the caller's frame.
                     value = (result + ordinal * 0x01000001) & MASK32
+                    if combined is not None:
+                        position = ordinal if combined % 4 else 0
+                        value = fixture_choice(combined_returns, combined, position)
                     ordinal += 1
                     write(0x41000000 + (target & 0xFFFF), 4, value)
                     if field is not None and len(field) == 4 and field[3] == ordinal - 1:
                         write(*field[:3])
-                    returned = return_override[2] if return_override and return_override[:2] == (ordinal - 1, 2) else value
+                    changes = mock_changes.get(ordinal - 1, {})
                     if context:
                         outputs = {
                             reg: value if supplemental
                             else (value ^ (reg * 0x7F030B01) ^ arguments[reg % argument_count]) & MASK32
                             for reg in volatile
                         }
-                        outputs[2] = returned
-                        if return_override and return_override[0] == ordinal - 1:
-                            outputs[return_override[1]] = return_override[2]
+                        outputs[2] = value
+                        outputs.update(changes)
                         return outputs
-                    return returned
+                    return changes.get(2, value)
 
                 return read, write, call
 
@@ -805,7 +847,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             field_count = len(initial_overrides(field))
             single = independent and field_count == 1
             pair = independent and field_count == 2
-            mixed = field is None and sum((loaded, return_override is not None, entry is not None)) == 1
+            mixed = field is None and sum((loaded, len(register_overrides(return_override)), entry is not None)) == 1
             trace = baseline or single or mixed or pair
             decisions = BranchTrace(expected_events, fixture_inputs(inputs, extra)) if trace else set()
             try:
@@ -1524,6 +1566,12 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         sp, ra = 0x210000, 0x08402588
         field_fixtures = FieldFixtures(required, (*boundary_words, *pool, *branch_input_words(words)),
                                       initial_tables, destinations, loaded_data.writable if loaded_data else None)
+        combined_start = len(fixtures)
+        combined_integer = (*gpr_pool, *branch_input_words(words))
+        if required:
+            fixtures.extend(combined_entry_words(i, combined_integer, fixtures[0]) for i in range(COMBINED_CASES))
+        combined_memory = (0, 0, *alternate_pool, *gpr_pool, *integer_fields[:24])
+        combined_returns = (0, 0, 1, 1, *gpr_pool, *INDIRECT_WITNESSES[:3])
         follow_up = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
         mixed_inputs = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
         predicates = FieldFixtures(required, field_fixtures.values, initial_tables, destinations,
@@ -1534,7 +1582,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
-            yield from ((index, None, False, None, None) for index in range(len(fixtures)))
+            yield from ((index, None, False, None, None) for index in range(combined_start))
             yield from ((index, field, False, None, None)
                         for index, field in field_fixtures.supplemental(seen_branches))
             yield from ((index, None, False, result, None)
@@ -1563,9 +1611,14 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             yield from predicate_follow_up.follow_up_registers(seen_branches)
             yield from after_pair.follow_up_fields(seen_branches)
             yield from after_pair.follow_up_registers(seen_branches)
+            yield from ((index, None, False, None, None) for index in range(combined_start, len(fixtures)))
+            yield from field_fixtures.prioritized_trials(seen_branches, nearest=True)
+            yield from predicates.prioritized_trials(seen_branches, nearest=True)
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
+            combined = i - combined_start if i >= combined_start else None
+            mock_changes = mock_register_changes(return_override)
             extra = extra_arguments(incoming, i) if extended else ()
             pointer = (INDIRECT_WITNESSES[(i - indirect_start) // 4]
                        if indirect_start <= i < indirect_stop else None)
@@ -1574,10 +1627,12 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             saved = tuple((incoming[0] + reg * 0x1010101) & MASK32 for reg in saved_registers)
             alternate = i >= baseline_count
             available_float = alternate_pool if alternate else pool
-            boundary = boundary_words[(i - boundary_start) // 16] if i >= boundary_start else None
+            boundary = boundary_words[(i - boundary_start) // 16] if boundary_start <= i < combined_start else None
             if boundary is not None:
                 available_float = (boundary, boundary, boundary, *pool)
             fprs = tuple(available_float[(i + lane * 3) % len(available_float)] for lane in range(32))
+            if combined is not None:
+                fprs = tuple(fixture_choice(alternate_pool, combined, lane) for lane in range(32))
             if entry is not None:
                 register, value = entry
                 if register >= 32:
@@ -1601,6 +1656,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                         byte = loaded_data.byte(at)
                         if byte is not None:
                             return byte
+                    if combined is not None:
+                        word = fixture_choice(combined_memory, combined, at >> 2)
+                        return (word >> (8 * (at & 3))) & 255
                     if pointer is not None:
                         return (pointer >> (8 * (at & 3))) & 255
                     if switch_start <= i < switch_stop and (i - switch_start) % 2 == 0:
@@ -1635,6 +1693,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                     nonlocal ordinal
                     events.append(("call", target, link, stack, tuple(args), tuple(floating), condition))
                     value = override_value if ordinal == override_at else result
+                    if combined is not None:
+                        position = ordinal if combined % 4 else 0
+                        value = fixture_choice(combined_returns, combined, position)
                     write(0x41000000 + (target & 65535), 4, value)
                     if field is not None and len(field) == 4 and field[3] == ordinal:
                         write(*field[:3])
@@ -1644,8 +1705,10 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                     fp_seed = i // 7 if alternate else i
                     floats = tuple(available_float[(fp_seed + lane + ordinal) % len(available_float)]
                                    for lane in range(20))
-                    if return_override and return_override[0] == ordinal:
-                        _, register, override_word = return_override
+                    if combined is not None:
+                        floats = tuple(fixture_choice(alternate_pool, combined, 32 + ordinal * 20 + lane)
+                                       for lane in range(20))
+                    for register, override_word in mock_changes.get(ordinal, {}).items():
                         if register < 32:
                             integer[register] = override_word
                         else:
@@ -1662,7 +1725,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             field_count = len(initial_overrides(field))
             single = independent and field_count == 1
             pair = independent and field_count == 2
-            mixed = field is None and sum((loaded, return_override is not None, entry is not None)) == 1
+            mixed = field is None and sum((loaded, len(register_overrides(return_override)), entry is not None)) == 1
             trace = baseline or single or mixed or pair
             decisions = BranchTrace(expected_events, fixture_inputs(incoming, extra, fprs)) if trace else set()
             try:

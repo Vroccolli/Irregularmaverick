@@ -194,8 +194,11 @@ class FieldFixtures:
     def follow_up_registers(self, covered):
         for mode in ("returns", "derived-returns"):
             for (index, initial, loaded, returned, entry), override in self.supplemental(covered, limit=96, mode=mode):
-                if returned is None:
+                previous = register_overrides(returned)
+                if not previous:
                     yield index, initial, loaded, override, entry
+                elif all(edit[:2] != override[:2] for edit in previous):
+                    yield index, initial, loaded, (*previous, override), entry
         for mode in ("entry", "derived-entry"):
             for (index, initial, loaded, returned, entry), override in self.supplemental(covered, limit=96, mode=mode):
                 if entry is None:
@@ -222,6 +225,12 @@ def initial_overrides(field):
     if field is None or len(field) == 4:
         return ()
     return field if isinstance(field[0], tuple) else (field,)
+
+
+def register_overrides(edits):
+    if edits is None:
+        return ()
+    return edits if isinstance(edits[0], tuple) else (edits,)
 
 
 def operand_distance(operands):

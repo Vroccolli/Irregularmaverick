@@ -71,6 +71,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   use the operands of that comparison to find the opposite outcome.
   When testing a third input, the checker preserves both earlier field
   changes that opened the path.
+  Additional deterministic fixtures vary entry registers, initialized
+  memory, and callback returns independently. A follow-up case can retain
+  a return override at one call while varying a later callback.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
@@ -194,7 +197,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 115 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 116 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
