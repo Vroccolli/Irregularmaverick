@@ -22,6 +22,7 @@ from leaf_studies import (
     HEADER, candidate_source, is_branch, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
 from mapped_text import MappedText
+from replay_scenarios import profile_evidence
 from reused_bank_check import BANK_COPY_MATCHES
 from sparse_code import read_sparse_ranges
 from vfpu_check import check_vfpu
@@ -203,7 +204,8 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
     if cache_path is not None:
         checker_files = ("branch_facts.py", "check_c_batch.py", "call_control_flow.py", "elf_data.py", "extended_call.py",
                          "coverage_scan.py", "field_fixtures.py", "hilo_studies.py", "integer_witnesses.py",
-                         "call_scenarios.py", "lane_fixtures.py", "local_switches.py", "sparse_code.py", "switch_bounds.py")
+                         "call_scenarios.py", "lane_fixtures.py", "local_switches.py", "replay_scenarios.py",
+                         "sparse_code.py", "switch_bounds.py")
         version = digest(json.dumps([
             sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
         ]).encode())
@@ -432,6 +434,7 @@ def main():
             original_bytes = layout.body(body) if layout else body
             jumps = local_jump_evidence(tuple(word for word, in struct.iter_unpack("<I", body)), int(address, 16))
             visit_limit = loop_visit_limit(tuple(word for word, in struct.iter_unpack("<I", projected)))
+            call_profile = profile_evidence(int(address, 16))
             functions.append({
                 "hunter_x_address": address,
                 "kind": "new",
@@ -448,6 +451,7 @@ def main():
                 **({"cop1_saturating_trunc": True} if floating and any("mhx_trunc_word(" in s for s in statements) else {}),
                 **({"switch_tables": [table.evidence() for table in switches]} if switches else {}),
                 **({"local_jumps": jumps} if jumps else {}),
+                **({"call_replay_profile": call_profile} if call_profile else {}),
                 **({"loop_visit_limit": visit_limit} if visit_limit != LOOP_VISITS else {}),
                 **({"code_ranges": layout.evidence()} if layout else {}),
                 **({"data_relocations": data_relocations, "projected_body_sha256": digest(projected)}

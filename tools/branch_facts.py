@@ -62,7 +62,8 @@ def assign(state, register, value, source=None):
         comparison = state.float_test
         if comparison is not None and (register == CONDITION or register in comparison[:2]):
             comparison = None
-        return update_state(state, bits=bits, float_exclusions=exclusions, float_test=comparison)
+        return update_state(state, bits=bits, float_exclusions=exclusions, float_test=comparison,
+                            signed_spans=frozenset(item for item in state.signed_spans if register != item[0]))
     if source == register:
         return update_state(state, bits=bits)
     equal = frozenset(edge for edge in state.equal if register not in edge)
@@ -219,7 +220,22 @@ def register_write(word, state):
     return None
 
 
+def finite_float_span(value):
+    lo, hi = low_high(value)
+    sign = lo & SIGN
+    if hi & SIGN != sign or hi & ~SIGN >= 0x7F800000:
+        return None
+    a, b = [struct.unpack("<f", struct.pack("<I", word))[0] for word in (lo, hi)]
+    return (b, a) if sign else (a, b)
+
+
 def float_relations(left, right):
+    left_span, right_span = finite_float_span(left), finite_float_span(right)
+    if left_span is not None and right_span is not None:
+        if left_span[1] < right_span[0]:
+            return {-1}
+        if left_span[0] > right_span[1]:
+            return {1}
     a, b = constant(left), constant(right)
     if a is not None and b is not None:
         x, y = struct.unpack("<ff", struct.pack("<II", a, b))
@@ -402,7 +418,18 @@ def signed_result(word, state, copy):
     return None
 
 
-def step(word, state):
+def low_page_base(word):
+    """Return the base register when a null base addresses the unmapped low page."""
+    if word >> 26 in (32, 33, 35, 36, 37, 40, 41, 43, 49, 57) and not word & 0x8000:
+        return word >> 21 & 31
+    return None
+
+
+def step(word, state, unmapped_null=False):
+    if unmapped_null:
+        base = low_page_base(word)
+        if base and constant(state.bits[base]) != 0:
+            state = relate(state, base, 0, False)
     write = result(word, state.bits)
     if write is None:
         return None
@@ -459,14 +486,34 @@ def step(word, state):
             value = exact(1)
         elif low >= cutoff:
             value = ZERO
+    span_override = None
+    if word >> 26 == 17:
+        fmt, fs, op = word >> 21 & 31, word >> 11 & 31, word & 63
+        if fmt == 16 and op == 13:
+            endpoints = finite_float_span(state.bits[32 + fs])
+            if endpoints is not None:
+                low, high = map(int, endpoints)
+                if -SIGN <= low <= high < SIGN:
+                    span_override = low, high
+        elif fmt == 0:
+            span_override = signed_span(state, 32 + fs)
+    if word >> 26 == 11:
+        low, high = signed_span(state, word >> 21 & 31)
+        cutoff = immediate_signed(word & 65535) & MASK
+        if 0 <= low <= high < cutoff:
+            value = exact(1)
+        elif 0 <= cutoff <= low <= high:
+            value = ZERO
     source = copy_source(word, state.bits) if 0 < register < 32 else None
     updated = assign(state, register, value, source)
     if 0 < register < 32:
         affine = affine_source(word, state, source)
         if affine is not None:
             updated = affine_offsets(state, updated, register, *affine)
-    if 0 < register < 32:
-        span = signed_result(word, state, source)
+    if 0 < register < CONDITION:
+        span = span_override if span_override is not None else (
+            signed_result(word, state, source) if register < 32 else None
+        )
         if span is not None and -SIGN <= span[0] <= span[1] < SIGN:
             bit_span = low_high(value, signed=True)
             if span[0] > bit_span[0] - SIGN or span[1] < bit_span[1] - SIGN:
@@ -630,42 +677,42 @@ def literal_fallthrough_directions(words, switches):
 
 
 @lru_cache(maxsize=4096)
-def control_flow_facts(words, switch_edges=()):
+def control_flow_facts(words, switch_edges=(), unmapped_null=False, split_branch=None):
     """Return fixed outcomes and the reachable instruction starts if analysis closed."""
-    incoming = {0: State(EMPTY)}
-    pending = deque([0])
+    incoming = {(0, None): State(EMPTY)}
+    pending = deque([(0, None)])
     outcomes = defaultdict(set)
     switches = dict(switch_edges)
     fallback = literal_fallthrough_directions(words, switches)
     while pending:
-        pc = pending.popleft()
+        pc, partition = pending.popleft()
         if pc >= len(words):
             return fallback, None
         word = words[pc]
-        before = incoming[pc]
+        before = incoming[pc, partition]
         kind = flow_kind(word)
         if kind == "return":
             continue
         if kind == "instruction":
-            after = step(word, before)
+            after = step(word, before, unmapped_null)
             if after is None:
                 return fallback, None
-            successors = ((pc + 1, after),)
+            successors = ((pc + 1, partition, after),)
         elif pc in switches and pc + 1 < len(words) and flow_kind(words[pc + 1]) == "instruction":
-            after = step(words[pc + 1], before)
+            after = step(words[pc + 1], before, unmapped_null)
             if after is None:
                 return fallback, None
-            successors = tuple((target, after) for target in switches[pc])
+            successors = tuple((target, partition, after) for target in switches[pc])
         elif (kind == "unknown" or pc + 1 >= len(words)
               or flow_kind(words[pc + 1]) != "instruction"):
             return fallback, None
         elif kind == "call":
-            after = step(words[pc + 1], assign(before, 31, UNKNOWN))
+            after = step(words[pc + 1], assign(before, 31, UNKNOWN), unmapped_null)
             if after is None:
                 return fallback, None
             preserved = {0, *range(16, 24), 29, 30, *range(52, 64)}
             clobbered = tuple(after.bits[reg] if reg in preserved else UNKNOWN for reg in range(CONDITION))
-            successors = ((pc + 2, State(
+            successors = ((pc + 2, partition, State(
                 (*clobbered, BOOLEAN),
                 frozenset(edge for edge in after.equal if all(reg in preserved for reg in edge)),
                 frozenset(edge for edge in after.different if all(reg in preserved for reg in edge)),
@@ -683,14 +730,17 @@ def control_flow_facts(words, switch_edges=()):
                 outcomes[pc].add(taken)
                 state = refine(word, before, taken)
                 if taken or not likely:
-                    state = step(words[pc + 1], state)
+                    state = step(words[pc + 1], state, unmapped_null)
                     if state is None:
                         return fallback, None
-                successors.append((target if taken else pc + 2, state))
-        for at, state in successors:
+                # Keep the selected branch's two outcomes independent after a join.
+                outcome = taken if pc == split_branch else partition
+                successors.append((target if taken else pc + 2, outcome, state))
+        for at, outcome, state in successors:
             if not 0 <= at < len(words):
                 return fallback, None
-            existing = incoming.get(at)
+            key = at, outcome
+            existing = incoming.get(key)
             joined = state if existing is None else State(
                 tuple((left[0] & right[0], left[1] & right[1]) for left, right in zip(state.bits, existing.bits)),
                 state.equal & existing.equal, state.different & existing.different,
@@ -704,10 +754,10 @@ def control_flow_facts(words, switch_edges=()):
                 state.signed_spans & existing.signed_spans,
             )
             if existing != joined:
-                incoming[at] = joined
-                pending.append(at)
+                incoming[key] = joined
+                pending.append(key)
     fixed = {**fallback, **{pc: next(iter(choices)) for pc, choices in outcomes.items() if len(choices) == 1}}
-    return fixed, frozenset(incoming)
+    return fixed, frozenset(pc for pc, _ in incoming)
 
 
 def proven_directions(words, switch_edges=()):

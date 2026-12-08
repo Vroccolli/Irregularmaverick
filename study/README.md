@@ -92,6 +92,9 @@ game. Download the HTML and open it locally to inspect and filter the map.
   Further fixtures exercise successive commands in local dispatch tables,
   state changes across callbacks, and lane writes that supply the next
   iteration's floating-point input through overlapping fields.
+  Some fixtures replay an earlier branch's inputs to reach a later path.
+  The weighted byte selector compares all 256 masked call results for
+  each of its two tables.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons
@@ -100,7 +103,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   pointer addition wraps. A callback clears facts about volatile registers.
   The checker carries bounds from unsigned comparisons into the selected
   path. It also tracks signed load ranges and scaled subtraction when the
-  original instructions provide the necessary bounds.
+  original instructions provide the necessary bounds. A manifest can keep
+  the two outcomes of one branch independent at later joins. It can also
+  require that an original load or store complete without a null-base
+  access into unmapped PSP memory. [PPSSPP memory map](https://github.com/hrydgard/ppsspp/blob/v1.17.1/Core/MemMap.cpp)
   An outcome proved fixed by those facts requires a matching fixture.
   A fixture that contradicts a proof fails the check.
   When analysis covers all paths in the modeled function, it can establish
@@ -189,6 +195,8 @@ game. Download the HTML and open it locally to inspect and filter the map.
   conversion result. [PPSSPP scalar COP1 interpreter](https://github.com/hrydgard/ppsspp/blob/v1.17.1/Core/MIPS/MIPSInt.cpp#L823)
   Further fixtures vary finite binary32 inputs using the operands observed
   at a comparison in the original executable.
+  The recorded zero-divide path compares the PSP's quiet NaN return bits
+  when traps are disabled. [PSP hardware floating-point test results](https://raw.githubusercontent.com/hrydgard/pspautotests/master/tests/cpu/fpu/fpu_nan.expected)
 - **VFPU leaves.** The checker decodes the original scalar and quad
   transfers, dot products, matrix products, and matrix-vector transforms.
   Fixtures use the default VFPU prefixes, aligned accesses, and small
@@ -256,7 +264,7 @@ python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
 # Add --apply to the command above to write the next batch of 50.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 121 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 122 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```

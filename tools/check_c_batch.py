@@ -11,7 +11,7 @@ from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
-from branch_facts import control_flow_facts, proven_directions
+from branch_facts import control_flow_facts, low_page_base, proven_directions
 from call_control_flow import LOOP_VISITS, local_jump_evidence, local_jump_targets, loop_visit_limit
 from call_scenarios import cop1_scenarios, direct_scenarios
 from compare_builds import BASE, psp_text
@@ -27,6 +27,8 @@ from mapped_text import MappedText
 from lane_fixtures import lane_alias_offsets, overlapping_lanes
 from native_study import build_library
 from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
+from replay_scenarios import (BYTE_SELECTOR, GENERATED_NAN, NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS,
+                              byte_selector_cases, original_path_replays, profile_evidence)
 from reused_bank_check import BANK_COPY_MATCHES, check_reused_banks
 from sparse_code import read_sparse_ranges
 from vfpu_check import check_vfpu
@@ -202,6 +204,8 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
                 context = EXTENDED_ARGUMENTS if row.get(EXTENDED_ARGUMENTS) else row.get("call_register_context", False)
                 if row.get(FRAME_POINTER):
                     context = FRAME_POINTER
+                if row.get("call_replay_profile", {}) != profile_evidence(int(address, 16)):
+                    raise ValueError(f"Original call profile differs at {address}")
                 catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context, switches,
                                           visit_limit, saturating_trunc, batch["batch"] >= 120, batch["batch"] >= 121)
             source_paths.add(row["source"])
@@ -406,6 +410,10 @@ class OutsideSwitchProfile(ValueError):
     """A fixture overwrote a local table with an unverified jump destination."""
 
 
+class OutsideNullPageProfile(ValueError):
+    """A null base would access the PSP's unmapped low memory."""
+
+
 def original_loop_targets(instructions):
     targets = set()
     for pc, word in enumerate(instructions):
@@ -434,9 +442,14 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
     if len(saved) == 9:
         registers[30] = saved[8]
     fpr, condition = (list(floating[0]), floating[1]) if floating is not None else (None, None)
+    unmapped_null = address in NULL_PAGE_ROUTINES
 
     def run(word, _registers, _read, _write):
         nonlocal condition
+        if unmapped_null:
+            base = low_page_base(word)
+            if base is not None and not registers[base]:
+                raise OutsideNullPageProfile()
         update = None
         if isinstance(decisions, BranchTrace):
             trace_integer_test(word, registers, decisions.test_registers)
@@ -451,7 +464,11 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
             if (isinstance(decisions, BranchTrace) and word >> 21 == 0x46000000 >> 21
                     and word & 63 in (50, 60, 62)):
                 decisions.floating_test(word >> 11 & 31, word >> 16 & 31, fpr)
-            condition = execute_cop1(word, registers, fpr, condition, read, write, saturating_trunc=saturating_trunc)
+            if address == GENERATED_NAN and word == 0x46000003 and not fpr[0] & 0x7FFFFFFF:
+                # The PSP returns this quiet NaN for zero divided by zero with traps disabled.
+                fpr[0] = 0x7FC00000
+            else:
+                condition = execute_cop1(word, registers, fpr, condition, read, write, saturating_trunc=saturating_trunc)
         if update is not None:
             decisions.after_integer(update, registers, fpr)
 
@@ -762,7 +779,13 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         branches, seeds = branch_fixture_values(body)
         instructions, loop_targets = call_instruction_profile(body)
         jumps = local_jump_targets(instructions, address)
-        proofs, reachable = control_flow_facts(instructions, known_jump_edges(address, switches, jumps))
+        proofs, reachable = control_flow_facts(
+            instructions, known_jump_edges(address, switches, jumps),
+            address in NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS.get(address),
+        )
+        byte_selector = address == BYTE_SELECTOR
+        if byte_selector:
+            proofs = {**proofs, 36: False}
         directions = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}
         if reachable is not None:
             directions = {outcome for outcome in directions if outcome[0] in reachable}
@@ -822,6 +845,11 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
+            if byte_selector:
+                for case in byte_selector_cases(digest(body)):
+                    guided_trials.add(case)
+                    yield case
+                return
             yield from ((index, None, False, None, None) for index in range(combined_start))
             yield from ((index, field, False, None, None)
                         for index, field in field_fixtures.supplemental(seen_branches))
@@ -873,6 +901,9 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                     case = 0, fields, False, returned, None
                     guided_trials.add(case)
                     yield case
+            for case in original_path_replays(address):
+                guided_trials.add(case)
+                yield case
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
@@ -971,7 +1002,8 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
                                                 *hooks(expected_events, decisions if trace and directions else None),
                                                 extra=extra, switches=switches, visit_limit=visit_limit)
-            except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile, OutsideSwitchProfile):
+            except (OutsideDivisionProfile, OutsideIndirectProfile, OutsideLoopProfile,
+                    OutsideNullPageProfile, OutsideSwitchProfile):
                 continue
             finally:
                 if baseline:
@@ -999,7 +1031,7 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                                             seen_branches | decisions)
             if pair and has_new_coverage:
                 after_pair.observe((index, field, loaded, return_override, entry), decisions, seen_branches | decisions)
-            if (supplemental or not baseline) and not has_new_coverage and tested >= 5:
+            if not byte_selector and (supplemental or not baseline) and not has_new_coverage and tested >= 5:
                 continue
             if library is not None:
                 actual_events = []
@@ -1027,9 +1059,11 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             comparisons += 1
             tested += 1
             seen_branches.update(decisions)
-            if ((seed is not None or not baseline) and tested >= 5
+            if (not byte_selector and (seed is not None or not baseline) and tested >= 5
                     and directions <= seen_branches and not call_coverage.missing()):
                 break
+        if byte_selector and tested != 512:
+            raise ValueError(f"{symbol} did not complete all 512 byte selector trials")
         missing_sites = call_coverage.missing()
         missing_branches = directions - seen_branches
         if tested < 5 or missing_sites or missing_branches:
@@ -1652,7 +1686,10 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         branches, seeds = branch_fixture_values(body)
         branches.update(i for i, word in enumerate(words) if word >> 21 == 0x45000000 >> 21)
         jumps = local_jump_targets(words, address)
-        proofs, reachable = control_flow_facts(tuple(words), known_jump_edges(address, switches, jumps))
+        proofs, reachable = control_flow_facts(
+            tuple(words), known_jump_edges(address, switches, jumps),
+            address in NULL_PAGE_ROUTINES, SPLIT_BRANCH_WORDS.get(address),
+        )
         required = required_branch_directions(body, branches, proofs) | destinations.keys() | {(pc, True) for pc in jumps}
         if reachable is not None:
             required = {outcome for outcome in required if outcome[0] in reachable}
@@ -1809,6 +1846,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                                 case = seed, fields, False, returned, None
                                 guided_trials.add(case)
                                 yield case
+            for case in original_path_replays(address):
+                guided_trials.add(case)
+                yield case
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
@@ -1944,7 +1984,7 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                                                 extra=extra, switches=switches, visit_limit=visit_limit,
                                                 saturating_trunc=saturating_trunc)
             except (OutsideCop1Profile, OutsideDivisionProfile, OutsideIndirectProfile,
-                    OutsideLoopProfile, OutsideSwitchProfile):
+                    OutsideLoopProfile, OutsideNullPageProfile, OutsideSwitchProfile):
                 continue
             finally:
                 if baseline:

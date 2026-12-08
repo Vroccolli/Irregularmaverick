@@ -14,6 +14,7 @@ from cop1_studies import (
     FP_CONDITION, any_branch as cop1_branch, has_cop1, select_branch as cop1_select, translate_cop1, trunc_word,
 )
 from leaf_studies import REGISTERS, branch_condition, immediate_signed, is_branch, keep_used, translate_run
+from replay_scenarios import GENERATED_NAN
 
 
 HEADER = """#ifndef MHX_CALL_LEAF_H
@@ -578,6 +579,13 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
                         if statements:
                             expanded = EXTENDED_ARGUMENTS
             if statements:
+                if address == GENERATED_NAN:
+                    quotient = "fpr[0] = mhx_bits32(mhx_float32(fpr[0]) / mhx_float32(fpr[0]));"
+                    if (words[38:40] != (0x44800000, 0x46000003) or statements.count(quotient) != 1
+                            or statements[statements.index(quotient) - 1].strip() not in
+                            ("fpr[0] = 0u;", "fpr[0] = gpr[0];")):
+                        raise ValueError(f"{address:08x} differs from the original zero-divide path")
+                    statements = tuple("fpr[0] = 0x7fc00000u;" if item == quotient else item for item in statements)
                 direct_targets = dict(zip(direct, targets))
                 metadata = [
                     {"word": call, "type": 4, "target": f"{direct_targets[call]:08x}",
