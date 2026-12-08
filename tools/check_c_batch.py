@@ -314,12 +314,16 @@ def branch_step(instructions, pc, registers, read, write, decisions, *, execute=
     else:
         return None
     if isinstance(decisions, BranchTrace):
-        compared_right = right if op in (4, 5, 20, 21) else 0
-        decisions.compare(pc, taken, (left, compared_right, False))
-        if op in (4, 5, 20, 21) and not (rs and rt):
-            predicate = decisions.test_registers.get(rs or rt)
+        equality = op in (4, 5, 20, 21)
+        operands = left, right if equality else 0, False
+        decisions.compare(pc, taken, operands)
+        predicate_register = None
+        if equality and not (rs and rt):
+            predicate_register = rs or rt
+            predicate = decisions.test_registers.get(predicate_register)
             if predicate is not None:
                 decisions.predicates.setdefault((pc, taken), predicate)
+        decisions.integer_branch(pc, taken, operands, (rs, rt if equality else 0), predicate_register)
     decisions.add((pc, taken))
     if taken or not (op >= 20 or (op == 1 and rt in (2, 3))):
         execute(instructions[pc + 1], registers, read, write)
@@ -393,15 +397,20 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
 
     def run(word, _registers, _read, _write):
         nonlocal condition
+        update = None
         if isinstance(decisions, BranchTrace):
             trace_integer_test(word, registers, decisions.test_registers)
+            if decisions.origins is not None:
+                update = decisions.before_integer(word, registers, fpr)
         if fpr is None:
             execute_integer(word, registers, read, write)
         else:
             if (isinstance(decisions, BranchTrace) and word >> 21 == 0x46000000 >> 21
                     and word & 63 in (50, 60, 62)):
-                decisions.floating_comparison = (fpr[word >> 11 & 31], fpr[word >> 16 & 31], True)
+                decisions.floating_test(word >> 11 & 31, word >> 16 & 31, fpr)
             condition = execute_cop1(word, registers, fpr, condition, read, write)
+        if update is not None:
+            decisions.after_integer(update, registers, fpr)
 
     visits = dict.fromkeys(loop_targets, 0)
     jumps = local_jump_targets(instructions, address)
@@ -453,9 +462,12 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
         indirect = instruction >> 26 == 0 and instruction & 0x1FFFFF == 0xF809
         if instruction >> 26 == 3 or indirect:
             if indirect:
-                target = registers[instruction >> 21 & 31]
+                register = instruction >> 21 & 31
+                target = registers[register]
                 if not target or target & 3:
                     raise OutsideIndirectProfile()
+                if isinstance(decisions, BranchTrace):
+                    decisions.indirect_call(address + 4 * (pc + 2), register, target)
             else:
                 target = BASE + (instruction & 0x03FFFFFF) * 4
             registers[31] = address + pc * 4 + 8
@@ -544,6 +556,9 @@ class CallCoverage:
             f"of {2 if target is None else 1} needed target witnesses"
             for link, target in self.sites.items() if len(self.targets[link]) < (2 if target is None else 1)
         ]
+
+    def pending_indirect_links(self):
+        return tuple(link for link, recorded in self.sites.items() if recorded is None and len(self.targets[link]) < 2)
 
 
 def extra_call_fixtures(seeds):
@@ -752,6 +767,9 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
         predicate_follow_up = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations,
                                             predicates=True)
         after_pair = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
+        after_source = FieldFixtures(directions, field_fixtures.values, initial_tables, destinations)
+        guided_trials = set()
+        followed_changes = 0
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
@@ -787,6 +805,10 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             yield from ((index, None, False, None, None) for index in range(combined_start, len(cases)))
             yield from field_fixtures.prioritized_trials(seen_branches, nearest=True)
             yield from predicates.prioritized_trials(seen_branches, nearest=True)
+            for case in field_fixtures.source_trials(seen_branches, call_coverage.pending_indirect_links()):
+                guided_trials.add(case)
+                yield case
+            yield from after_source.source_trials(seen_branches, call_coverage.pending_indirect_links(), follow_up=True)
 
         for index, field, loaded, return_override, entry in trials():
             inputs, sp, ra, result, seed, fields, supplemental = cases[index]
@@ -875,7 +897,11 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
             pair = independent and field_count == 2
             mixed = field is None and sum((loaded, len(register_overrides(return_override)), entry is not None)) == 1
             trace = baseline or single or mixed or pair
-            decisions = BranchTrace(expected_events, fixture_inputs(inputs, extra)) if trace else set()
+            case = index, field, loaded, return_override, entry
+            follow_change = not baseline and trace and (case in guided_trials or followed_changes < 96)
+            followed_changes += follow_change
+            follow_sources = follow_change or (baseline and (combined is not None or index < 12))
+            decisions = BranchTrace(expected_events, fixture_inputs(inputs, extra), follow_sources) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, inputs, sp, ra, saved, decisions,
                                                 *hooks(expected_events, decisions if trace and directions else None),
@@ -892,6 +918,13 @@ def check_direct_calls(library, direct_calls, loaded_data=None):
                     predicates.observe(index, decisions, seen_branches)
             new_call_witness = call_coverage.observe(expected_events)
             has_new_coverage = new_call_witness or bool(decisions - seen_branches)
+            if baseline and follow_sources:
+                field_fixtures.observe_indirect_sources(index, decisions, call_coverage.pending_indirect_links(),
+                                                        INDIRECT_WITNESSES)
+            if follow_change and has_new_coverage:
+                after_source.observe(case, decisions, seen_branches | decisions)
+                after_source.observe_indirect_sources(case, decisions, call_coverage.pending_indirect_links(),
+                                                      INDIRECT_WITNESSES)
             if single and has_new_coverage:
                 follow_up.observe((index, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if mixed and has_new_coverage:
@@ -1331,6 +1364,7 @@ def cop1_branch_step(instructions, pc, registers, read, write, decisions, condit
     taken = bool(condition) == bool(mode & 1)
     if isinstance(decisions, BranchTrace):
         decisions.compare(pc, taken, decisions.floating_comparison)
+        decisions.floating_branch(pc, taken)
     decisions.add((pc, taken))
     if taken or mode < 2:
         execute(instructions[pc + 1], registers, read, write)
@@ -1607,6 +1641,9 @@ def check_cop1_calls(library, bodies, loaded_data=None):
         predicate_follow_up = FieldFixtures(required, field_fixtures.values, initial_tables, destinations,
                                             predicates=True)
         after_pair = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
+        after_source = FieldFixtures(required, field_fixtures.values, initial_tables, destinations)
+        guided_trials = set()
+        followed_changes = 0
         image_fixtures = ImageTrials(loaded_data)
 
         def trials():
@@ -1645,6 +1682,10 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             yield from field_fixtures.floating_trials(seen_branches)
             yield from follow_up.follow_up_fields(seen_branches)
             yield from mixed_inputs.follow_up_registers(seen_branches)
+            for case in field_fixtures.source_trials(seen_branches, call_coverage.pending_indirect_links()):
+                guided_trials.add(case)
+                yield case
+            yield from after_source.source_trials(seen_branches, call_coverage.pending_indirect_links(), follow_up=True)
 
         for i, field, loaded, return_override, entry in trials():
             incoming = fixtures[i]
@@ -1758,7 +1799,11 @@ def check_cop1_calls(library, bodies, loaded_data=None):
             pair = independent and field_count == 2
             mixed = field is None and sum((loaded, len(register_overrides(return_override)), entry is not None)) == 1
             trace = baseline or single or mixed or pair
-            decisions = BranchTrace(expected_events, fixture_inputs(incoming, extra, fprs)) if trace else set()
+            case = i, field, loaded, return_override, entry
+            follow_change = not baseline and trace and (case in guided_trials or followed_changes < 96)
+            followed_changes += follow_change
+            follow_sources = follow_change or (baseline and (combined is not None or i < 12))
+            decisions = BranchTrace(expected_events, fixture_inputs(incoming, extra, fprs), follow_sources) if trace else set()
             try:
                 expected = original_fixed_frame(address, body, incoming, sp, ra, saved, decisions,
                                                 *hooks(expected_events, decisions if trace and required else None),
@@ -1776,6 +1821,13 @@ def check_cop1_calls(library, bodies, loaded_data=None):
                 if decisions.predicates:
                     predicates.observe(i, decisions, seen_branches)
             has_new_coverage = bool(call_coverage.observe(expected_events) or decisions - seen_branches)
+            if baseline and follow_sources:
+                field_fixtures.observe_indirect_sources(i, decisions, call_coverage.pending_indirect_links(),
+                                                        INDIRECT_WITNESSES)
+            if follow_change and has_new_coverage:
+                after_source.observe(case, decisions, seen_branches | decisions)
+                after_source.observe_indirect_sources(case, decisions, call_coverage.pending_indirect_links(),
+                                                      INDIRECT_WITNESSES)
             if single and has_new_coverage:
                 follow_up.observe((i, field, loaded, return_override, entry), decisions, seen_branches | decisions)
             if mixed and has_new_coverage:

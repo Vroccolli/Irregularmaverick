@@ -183,7 +183,8 @@ def covered_call_candidates(wrappers, count, cache_path=None, loaded_data=None):
     cache = {}
     if cache_path is not None:
         checker_files = ("branch_facts.py", "check_c_batch.py", "call_control_flow.py", "elf_data.py", "extended_call.py",
-                         "coverage_scan.py", "field_fixtures.py", "hilo_studies.py", "local_switches.py", "sparse_code.py")
+                         "coverage_scan.py", "field_fixtures.py", "hilo_studies.py", "integer_witnesses.py",
+                         "local_switches.py", "sparse_code.py")
         version = digest(json.dumps([
             sys.version, *(digest(Path(__file__).with_name(name).read_bytes()) for name in checker_files),
         ]).encode())

@@ -74,6 +74,10 @@ game. Download the HTML and open it locally to inspect and filter the map.
   Additional deterministic fixtures vary entry registers, initialized
   memory, and callback returns independently. A follow-up case can retain
   a return override at one call while varying a later callback.
+  The checker traces supported integer and binary32 calculations back to
+  entry registers, memory reads, or mock returns. It uses those inputs to
+  build additional cases for branch outcomes and indirect call targets.
+  Each new case runs through the original PSP instructions and compiled C.
 - **Fixed branch outcomes.** The checker follows register facts through
   the original instruction words, including delay slots and loop joins.
   It tracks integer register equality and the COP1 condition for comparisons

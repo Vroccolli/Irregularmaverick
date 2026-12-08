@@ -4,12 +4,14 @@ from itertools import islice, zip_longest
 import math
 import struct
 
+from integer_witnesses import WordOrigin, candidate_replays, finite_binary32, instruction_origin
+
 
 MASK = 0xFFFFFFFF
 
 
 class BranchTrace(set):
-    def __init__(self, events, incoming=()):
+    def __init__(self, events, incoming=(), follow_sources=False):
         super().__init__()
         self.events = events
         self.incoming = incoming
@@ -17,9 +19,15 @@ class BranchTrace(set):
         self.operands = {}
         self.predicates = {}
         self.test_registers = {}
+        self.origins = ({reg: WordOrigin("entry", (reg,), value) for reg, value in incoming}
+                        if follow_sources else None)
+        self.predicate_origins = {}
+        self.source_replays = {}
+        self.indirect_origins = []
         self.returns = []
         self.loads = []
         self.floating_comparison = None
+        self.floating_origins = None
 
     def add(self, direction):
         if direction not in self:
@@ -36,9 +44,74 @@ class BranchTrace(set):
         self.returns.append((len(self.events), len(self.returns), tuple(words)))
         for register in (*range(1, 16), 24, 25, 31):
             self.test_registers.pop(register, None)
+            if self.origins is not None:
+                self.origins.pop(register, None)
+                self.predicate_origins.pop(register, None)
+        if self.origins is not None:
+            ordinal = len(self.returns) - 1
+            for register in range(32, 52):
+                self.origins.pop(register, None)
+            self.origins.update((reg, WordOrigin("return", (ordinal, reg), value)) for reg, value in words)
+        self.floating_origins = None
 
     def load(self, address, width, value):
         self.loads.append((len(self.events), address, width, value))
+
+    def before_integer(self, word, registers, floating=None):
+        if self.origins is not None:
+            return instruction_origin(word, registers, self.origins, self.predicate_origins, floating)
+        return None
+
+    def after_integer(self, update, registers, floating=None):
+        if update is None:
+            return
+        destination, origin, predicate, load = update
+        if not destination:
+            return
+        if load is not None:
+            address, width, signed_load = load
+            value = registers[destination] if destination < 32 else floating[destination - 32]
+            raw = value & ((1 << (width * 8)) - 1)
+            origin = WordOrigin("field", (address, width), raw)
+            if signed_load:
+                origin = origin.through("sign-extend", width * 8, raw)
+        if origin is None:
+            self.origins.pop(destination, None)
+        else:
+            self.origins[destination] = origin
+        if predicate is None:
+            self.predicate_origins.pop(destination, None)
+        else:
+            self.predicate_origins[destination] = predicate
+
+    def integer_branch(self, pc, taken, operands, registers, predicate_register):
+        if self.origins is None:
+            return
+        replays = self.source_replays.setdefault((pc, taken), {})
+        if len(replays) >= 24:
+            return
+        origins = tuple(self.origins.get(register) for register in registers)
+        replays.update((replay, None) for replay in candidate_replays(operands, origins))
+        if predicate_register in self.predicate_origins and (pc, taken) in self.predicates:
+            inputs = self.predicates[(pc, taken)]
+            origins = self.predicate_origins[predicate_register]
+            replays.update((replay, None) for replay in candidate_replays(inputs, origins))
+
+    def indirect_call(self, link, register, target):
+        if self.origins is not None and register in self.origins:
+            self.indirect_origins.append((link, target, len(self.events), self.origins[register]))
+
+    def floating_test(self, left, right, floating):
+        self.floating_comparison = floating[left], floating[right], True
+        if self.origins is not None:
+            self.floating_origins = self.origins.get(32 + left), self.origins.get(32 + right)
+
+    def floating_branch(self, pc, taken):
+        if self.floating_origins is None or self.floating_comparison is None:
+            return
+        replays = self.source_replays.setdefault((pc, taken), {})
+        if len(replays) < 24:
+            replays.update((replay, None) for replay in candidate_replays(self.floating_comparison, self.floating_origins))
 
 
 def comparison_words(operands):
@@ -61,12 +134,16 @@ class FieldFixtures:
         self.predicates = predicates
         self.seeds = {}
         self.nearest = {}
+        self.from_sources = {}
 
     def observe(self, case, trace, covered):
         for (pc, taken), offset in trace.offsets.items():
             alternatives = ([(pc, not taken)] if isinstance(taken, bool) else
                             [outcome for outcome in self.hints if outcome[0] == pc and outcome[1] != taken])
             missing = [direction for direction in alternatives if direction in self.required and direction not in covered]
+            replays = trace.source_replays.get((pc, taken)) if not self.predicates else None
+            if replays:
+                self.record_source_trials(case, trace.events[:offset], missing, replays)
             if self.predicates and (pc, taken) not in trace.predicates:
                 continue
             observed = trace.predicates if self.predicates else trace.operands
@@ -127,6 +204,54 @@ class FieldFixtures:
                     self.seeds.setdefault(direction, []).append(seed)
                 for direction in closer:
                     self.nearest[direction] = distance, seed
+
+    def record_source_trials(self, case, events, missing, replays):
+        directions = [direction for direction in missing if len(self.from_sources.get(direction, ())) < 32]
+        if not directions:
+            return
+        written = {((address + index) & MASK) for kind, address, *detail in events if kind == "write"
+                   for index in range(detail[0])}
+        for kind, replacement in replays:
+            if kind == "field":
+                touched = field_bytes(replacement)
+                if not (touched.isdisjoint(written) and touched.isdisjoint(self.pinned)):
+                    continue
+            for direction in directions:
+                cases = self.from_sources.setdefault(direction, {})
+                if len(cases) < 32:
+                    cases[case, kind, replacement] = None
+
+    def observe_indirect_sources(self, case, trace, pending_links, targets):
+        for link, observed, offset, origin in trace.indirect_origins:
+            if link not in pending_links:
+                continue
+            replays = (origin.replay(target) for target in targets if target != observed)
+            self.record_source_trials(case, trace.events[:offset], ((link, None),),
+                                      (replay for replay in replays if replay is not None))
+
+    def source_trials(self, covered, pending_links=(), follow_up=False):
+        directions = (*sorted(self.required - covered), *((link, None) for link in pending_links))
+        lists = (tuple(self.from_sources.get(direction, ())) for direction in directions)
+        pending = (item for row in zip_longest(*lists) for item in row if item is not None)
+        for case, kind, replacement in islice(dict.fromkeys(islice(pending, 384)), 192):
+            index, field, loaded, returned, entry = case if follow_up else (case, None, False, None, None)
+            if kind == "field":
+                previous = initial_overrides(field)
+                if field is not None and (not previous or len(previous) >= 3):
+                    continue
+                if any(not field_bytes(earlier).isdisjoint(field_bytes(replacement)) for earlier in previous):
+                    continue
+                field = (*previous, replacement) if previous else replacement
+            elif kind == "return":
+                previous = register_overrides(returned)
+                if len(previous) >= 2 or any(edit[:2] == replacement[:2] for edit in previous):
+                    continue
+                returned = (*previous, replacement) if previous else replacement
+            elif entry is not None:
+                continue
+            else:
+                entry = replacement
+            yield index, field, loaded, returned, entry
 
     def supplemental(self, covered, limit=192, mode="fields", nearest=False):
         seeds = ({direction: (seed,) for direction, (_, seed) in self.nearest.items()
@@ -301,13 +426,6 @@ def derived_mutations(operands, registers, include_matches=False):
                 candidate &= MASK
                 if candidate != word:
                     yield reg, candidate
-
-
-def finite_binary32(bits):
-    exponent = bits >> 23 & 255
-    if exponent == 255 or (not exponent and bits & 0x7FFFFF):
-        return None
-    return struct.unpack("<f", struct.pack("<I", bits))[0]
 
 
 def float_mutations(operands, old):
