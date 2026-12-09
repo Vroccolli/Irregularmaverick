@@ -15,6 +15,11 @@ LOOP_VISITS = 32
 MAX_COUNTED_VISITS = 1024
 FIXED_CLEAR_LOOP_SHA256 = "c46528f4c33d7abb2a17b3765a142abe3f9803820a28fdbc1ca633c20abb2a2d"
 FRAME_GPRS = {*range(16, 24), 30, 31}
+VARIABLE_FRAME_SHA256 = "06c7134e6c7b7e802c4aa38e308e4f7d198038fc7c5774fe925024d1c28ddbfc"
+DISABLED_LINK_ROUTINE = 0x0898148C
+DISABLED_LINK_BODY_SHA256 = "9d5b75556dc98eeb41dfa921d116b1f0283749b8275b24bf242f7106d666ec4e"
+DIVISION_TRAP_ROUTINE = 0x08984584
+DIVISION_TRAP_BODY_SHA256 = "4657b864f03c9a61a8c8e15584e1e47fed63067422227036430fe20078a2a6f2"
 
 
 def post_loop_threshold(words, head, branch, condition):
@@ -103,7 +108,7 @@ def frame_allocation(words, frame):
         if 29 in (rs, rt) or (opcode == 0 and rd == 29):
             return None
         if opcode == 0:
-            if word & 63 not in (0, 2, 3, 4, 6, 7, 10, 11, 33, 35, 36, 37, 38, 39, 42, 43):
+            if word & 63 not in (0, 2, 3, 4, 6, 7, 10, 11, 24, 25, 33, 35, 36, 37, 38, 39, 42, 43):
                 return None
         elif opcode not in (9, 10, 11, 12, 13, 14, 15, 32, 33, 35, 36, 37):
             return None
@@ -214,6 +219,14 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
     slots = {slot for _, slot in restores}
     # A routine with a stack-saved link can use ra as a temporary between calls.
     writable_registers = saved | {31: "gpr[31]"} if 31 in dict(restores) else saved
+    body_hash = None
+    if address in (0x0898E6BC, DISABLED_LINK_ROUTINE, DIVISION_TRAP_ROUTINE):
+        body_hash = sha256(pack(f"<{len(words)}I", *words)).hexdigest()
+    # This formatter sizes its scratch space dynamically and restores sp from fp.
+    if address == 0x0898E6BC and body_hash == VARIABLE_FRAME_SHA256:
+        writable_registers[29] = "sp"
+    disabled_optional_links = address == DISABLED_LINK_ROUTINE and body_hash == DISABLED_LINK_BODY_SHA256
+    division_trap = address == DIVISION_TRAP_ROUTINE and body_hash == DIVISION_TRAP_BODY_SHA256
     if not frame and any(not valid_stack_access(words[pc + 1], frame, slots) for pc in epilogues):
         return None
     if any(pc != allocation and pc not in saves and pc not in epilogues and pc not in interiors
@@ -257,6 +270,8 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
 
     def operation(pc, available):
         values = {reg: names[reg] for reg in available}
+        if division_trap and pc == 27 and words[pc] == 0x000001CD:
+            return ["abort();"], set()
         if has_hilo(words[pc]):
             return hilo_operation(words[pc], pc, values, writable_registers)
         code = [(pc + 1, words[pc])]
@@ -278,10 +293,16 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
         decoded_op = operation(pc, names)
         return decoded_op[1] if decoded_op else set()
 
+    def fixed_branch(pc):
+        # A literal null optional entry makes PC 6 branch over the unrelocated JAL words.
+        if disabled_optional_links and pc == 6:
+            return True
+        return constant_branch(words[pc])
+
     @cache
     def branch_profile(pc):
         info = branch_decode(words[pc], names)
-        return (constant_branch(words[pc]), info[2]) if info else (None, False)
+        return (fixed_branch(pc), info[2]) if info else (None, False)
 
     def successors(pc, available):
         if pc in epilogues:
@@ -394,7 +415,7 @@ def control_flow_body(decoded, address, floating, *, valid_stack_access, is_indi
             if not decoded_branch:
                 return None
             expression, _, likely = decoded_branch
-            fixed = constant_branch(words[pc])
+            fixed = fixed_branch(pc)
             if fixed is False:
                 if not likely and not instruction(pc + 1, available, statements):
                     return None

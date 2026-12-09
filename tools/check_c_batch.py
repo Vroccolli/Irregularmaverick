@@ -1,4 +1,4 @@
-"""Recheck a 50-function study batch and link it into a native test library."""
+"""Recheck a study batch and link it into a native test library."""
 
 import argparse
 import csv
@@ -12,7 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from branch_facts import control_flow_facts, low_page_base, proven_directions
-from call_control_flow import LOOP_VISITS, local_jump_evidence, local_jump_targets, loop_visit_limit
+from call_control_flow import (DIVISION_TRAP_BODY_SHA256, DIVISION_TRAP_ROUTINE, LOOP_VISITS,
+                               local_jump_evidence, local_jump_targets, loop_visit_limit)
 from call_scenarios import cop1_scenarios, direct_scenarios
 from compare_builds import BASE, psp_text
 from cop1_studies import trunc_word
@@ -26,7 +27,9 @@ from field_fixtures import (
 from mapped_text import MappedText
 from lane_fixtures import lane_alias_offsets, overlapping_lanes
 from native_study import build_library
-from reuse_powered_up import BATCH_SIZE, PINNED_ELFS, ROOT, address_independent, digest
+from prefix_studies import (INITIALIZER_HEADER, INITIALIZER_SHA256, PREFIX_ADDRESSES, PREFIX_DRIVER,
+                            RUNTIME_INITIALIZER, check_prefixes)
+from reuse_powered_up import PINNED_ELFS, ROOT, address_independent, batch_function_count, digest
 from replay_scenarios import (BOUNDED_BRANCH_PROOFS, BOUNDED_COP1_WORDS, BOUNDED_SUBTRACTION, BYTE_SELECTOR,
                               CURATED_CALL_REPLAYS, GENERATED_NAN_WORDS,
                               NONFINITE_ADDITION, NONFINITE_SELF_ADDITION, ONE_HOT_DISPATCH, ONE_HOT_DISPATCH_SHA256,
@@ -98,13 +101,13 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
     cop1_calls = {}
     vfpu = {}
     bank_copies = {}
+    prefixes = {}
     data_pairs = 0
     data_words = 0
-    for batch in batches:
+    for position, batch in enumerate(batches):
         if (batch["hunter_x_elf_sha256"], batch["powered_up_elf_sha256"]) != PINNED_ELFS:
             raise ValueError(f"Incorrect input pins in batch {batch['batch']}")
-        if len(batch["functions"]) != BATCH_SIZE:
-            raise ValueError(f"Batch {batch['batch']} must have {BATCH_SIZE} functions")
+        batch_function_count(batch, position == len(batches) - 1)
         for path, expected in batch["files_sha256"].items():
             contents = (ROOT / path).read_bytes()
             if digest(contents) != expected:
@@ -209,8 +212,20 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
                     context = FRAME_POINTER
                 if row.get("call_replay_profile", {}) != profile_evidence(int(address, 16)):
                     raise ValueError(f"Original call profile differs at {address}")
-                catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context, switches,
-                                          visit_limit, saturating_trunc, batch["batch"] >= 120, batch["batch"] >= 121)
+                if row.get("prefix_call_context"):
+                    if (int(address, 16) not in PREFIX_ADDRESSES or context is not True or switches
+                            or row.get("cop1_call_context") or PREFIX_DRIVER not in batch["files_sha256"]):
+                        raise ValueError(f"Inconsistent execution prefix profile at {address}")
+                    if int(address, 16) == RUNTIME_INITIALIZER and (
+                        INITIALIZER_HEADER not in batch["files_sha256"] or digest(projected_body) != INITIALIZER_SHA256
+                    ):
+                        raise ValueError(f"Incorrect retail initializer profile at {address}")
+                    prefixes[row["symbol"]] = (int(address, 16), projected_body, calls)
+                    source_paths.add(PREFIX_DRIVER)
+                else:
+                    catalog[row["symbol"]] = (int(address, 16), projected_body, calls, context, switches,
+                                              visit_limit, saturating_trunc, batch["batch"] >= 120,
+                                              batch["batch"] >= 121)
             source_paths.add(row["source"])
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -219,7 +234,8 @@ def check_integrated_batches(args, hunter, powered, batches, mapped, sparse_layo
     library = ctypes.CDLL(str(library_path))
     for row in functions.values():
         getattr(library, row["symbol"])
-    return library, originals, direct_calls, cop1, cop1_calls, vfpu, bank_copies, data_pairs, data_words, len(functions)
+    return (library, originals, direct_calls, cop1, cop1_calls, vfpu, bank_copies, prefixes,
+            data_pairs, data_words, len(functions))
 
 
 WRITE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
@@ -303,7 +319,8 @@ def execute_integer(word, registers, read, write):
                  7: signed_right >> (left & 31),
                  10: left if right == 0 else registers[rd],
                  11: left if right != 0 else registers[rd],
-                 42: signed_left < signed_right, 43: left < right}[function]
+                 42: signed_left < signed_right, 43: left < right,
+                 44: max(signed_left, signed_right), 45: min(signed_left, signed_right)}[function]
     else:
         raise ValueError(f"Unknown original leaf instruction {word:08x}")
     if destination:
@@ -444,9 +461,14 @@ def exact_cop1_replay_words(address, body):
 
 
 def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, write, call,
-                         floating=None, extra=(), switches=(), visit_limit=LOOP_VISITS, saturating_trunc=False):
+                         floating=None, extra=(), switches=(), visit_limit=LOOP_VISITS, saturating_trunc=False,
+                         kernel_context=None):
     instructions, loop_targets = call_instruction_profile(body)
     registers = [0] * 34
+    if kernel_context is not None:
+        if address != RUNTIME_INITIALIZER or digest(body) != INITIALIZER_SHA256:
+            raise ValueError("The kernel-context fixture requires the pinned PSP initializer")
+        registers[26] = kernel_context
     registers[2], registers[4:8], registers[29], registers[31] = inputs[0], inputs[1:], sp, ra
     registers[8:8 + len(extra)] = extra
     registers[16:24] = saved[:8]
@@ -454,10 +476,13 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
         registers[30] = saved[8]
     fpr, condition = (list(floating[0]), floating[1]) if floating is not None else (None, None)
     unmapped_null = address in NULL_PAGE_ROUTINES
+    division_trap = address == DIVISION_TRAP_ROUTINE and digest(body) == DIVISION_TRAP_BODY_SHA256
     replay_words = exact_cop1_replay_words(address, body) if address in BOUNDED_COP1_WORDS else None
 
     def run(word, _registers, _read, _write):
         nonlocal condition
+        if division_trap and word == 0x000001CD:
+            raise OutsideDivisionProfile()
         if unmapped_null:
             base = low_page_base(word)
             if base is not None and not registers[base]:
@@ -552,12 +577,15 @@ def original_fixed_frame(address, body, inputs, sp, ra, saved, decisions, read, 
                 if isinstance(decisions, BranchTrace):
                     decisions.indirect_call(address + 4 * (pc + 2), register, target)
             else:
-                target = BASE + (instruction & 0x03FFFFFF) * 4
+                null_link = kernel_context is not None and pc == 64 and instruction == 0x0C000000
+                target = 0 if null_link else BASE + (instruction & 0x03FFFFFF) * 4
             registers[31] = address + pc * 4 + 8
             run(instructions[pc + 1], registers, read, write)
             arguments = (target, registers[31], registers[29], registers[4:8 + len(extra)])
             if fpr is None:
                 result = call(*arguments)
+                if kernel_context is not None and target == 0:
+                    raise ValueError("The unresolved retail initializer call returned in the PSP fixture")
                 if isinstance(decisions, BranchTrace):
                     decisions.call_result(result)
             else:
@@ -2168,18 +2196,19 @@ def main():
     mapped = MappedText(args.hunter_x, args.mapped_text, hunter) if args.mapped_text else None
     loaded_data = LoadedData(args.hunter_x)
     sparse_layouts, sparse_digest = read_sparse_ranges(args.sparse_ranges) if args.sparse_ranges.is_file() else ({}, None)
-    library, originals, direct_calls, cop1, cop1_calls, vfpu, banks, data_pairs, data_words, count = check_integrated_batches(
-        args, hunter, powered, batches, mapped, sparse_layouts, sparse_digest,
-    )
+    (library, originals, direct_calls, cop1, cop1_calls, vfpu, banks, prefixes,
+     data_pairs, data_words, count) = check_integrated_batches(args, hunter, powered, batches, mapped,
+                                                              sparse_layouts, sparse_digest)
     cases = check_literal_packets(library, originals)
     leaf_cases, branch_results = check_new_leaves(
         library, {symbol: body for symbol, body in originals.items()
                   if symbol not in direct_calls and symbol not in cop1 and symbol not in cop1_calls
-                  and symbol not in vfpu and symbol not in banks},
+                  and symbol not in vfpu and symbol not in banks and symbol not in prefixes},
     )
     fp_cases, fp_gaps = check_cop1(library, cop1)
     vfpu_cases = check_vfpu(library, vfpu)
     bank_cases = check_reused_banks(library, banks, branch_step, execute_integer)
+    prefix_cases = check_prefixes(library, prefixes, original_fixed_frame)
     (call_cases, call_gaps), (fp_call_cases, fp_call_gaps) = compare_native_calls(
         library, direct_calls, cop1_calls, loaded_data,
     )
@@ -2216,6 +2245,8 @@ def main():
             "vfpu_functions_compared": len(vfpu),
             "vfpu_behavior_cases": vfpu_cases,
             "reused_bank_copy_behavior_cases": bank_cases,
+            **({"execution_prefix_functions_compared": len(prefixes),
+                "execution_prefix_behavior_cases": prefix_cases} if prefixes else {}),
             "indirect_call_functions_compared": sum(count > 0 for count in indirect_counts),
             "indirect_call_sites_verified": sum(indirect_counts),
             "local_switch_tables_verified": len(switches),
@@ -2238,6 +2269,8 @@ def main():
           f"{call_cases} integer call comparisons; {fp_cases} COP1 leaf and {fp_call_cases} COP1 call comparisons; "
           f"{vfpu_cases} VFPU leaf and {bank_cases} reused bank-copy comparisons; "
           f"{data_pairs} data relocation pairs and {data_words} standalone words")
+    if prefixes:
+        print(f"PASS: {prefix_cases} execution-prefix comparisons across {len(prefixes)} functions")
 
 
 if __name__ == "__main__":

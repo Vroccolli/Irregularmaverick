@@ -21,6 +21,7 @@ from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER, FRAME_POINTER_HEADE
 from leaf_studies import (
     HEADER, candidate_source, is_branch, reconstruct_branched, reconstruct_simple, reconstruct_straight_line,
 )
+from local_switches import RECOVERED_SWITCH_BODY_SIZES
 from mapped_text import MappedText
 from replay_scenarios import profile_evidence
 from reused_bank_check import BANK_COPY_MATCHES
@@ -31,6 +32,16 @@ from vfpu_studies import c_study as vector_source, decode as decode_vfpu
 
 ROOT = Path(__file__).resolve().parents[1]
 BATCH_SIZE = 50
+
+
+def batch_function_count(batch, last):
+    count = len(batch["functions"])
+    final = batch.get("final_batch", False)
+    if (final is False and count == BATCH_SIZE) or (final is True and last and 0 < count < BATCH_SIZE):
+        return count
+    raise ValueError(f"Batch {batch['batch']} requires {BATCH_SIZE} functions unless it is the smaller final batch")
+
+
 PINNED_ELFS = (
     "b09b44b822b3159a3cfbe320e9556428f1e525b16497f6e7767b34e84134868a",
     "fa6fcb100ca8f626d76963402d8a30865c2387138a5e0d9eef5baf36b5ce2a2f",
@@ -59,7 +70,7 @@ def address_independent(body, switch_words=(), local_jump_words=()):
     return True
 
 
-def indexed_bodies(elf, ranges):
+def indexed_bodies(elf, ranges, recovered_body_sizes=None):
     _, text_start, text, relocations, _ = elf
     relocated = {location for location, kind in relocations if kind & 255}
     bodies = defaultdict(list)
@@ -67,6 +78,12 @@ def indexed_bodies(elf, ranges):
         for row in csv.DictReader(file):
             address = int(row["address"], 16)
             size = int(row["body_bytes"])
+            recovered = (recovered_body_sizes or {}).get(address)
+            if recovered:
+                previous, corrected = recovered
+                if size not in (previous, corrected):
+                    raise ValueError(f"{address:08x} differs from the recovered switch body size")
+                size = corrected
             start = address - BASE
             relative = start - text_start
             if not (size >= 8 and size % 4 == 0 and 0 <= relative <= len(text) - size):
@@ -268,6 +285,8 @@ def main():
     parser.add_argument("--ranges-dir", type=Path, required=True)
     parser.add_argument("--mapped-text", type=Path, help="Ghidra's loaded BOOT.BIN .text export.")
     parser.add_argument("--git", default="git")
+    parser.add_argument("--final-size", type=int, choices=range(1, BATCH_SIZE), metavar="N",
+                        help="Select a smaller final batch after the eligible inventory falls below 50.")
     parser.add_argument("--apply", action="store_true", help="Write the next complete batch.")
     args = parser.parse_args()
 
@@ -275,13 +294,17 @@ def main():
     powered_elf = psp_text(args.powered_up)
     if (hunter_elf[0], powered_elf[0]) != PINNED_ELFS:
         raise SystemExit("Executable hashes do not match the two retail study inputs.")
-    hunter = indexed_bodies(hunter_elf, args.ranges_dir / "hunter-x-ranges.csv")
+    hunter = indexed_bodies(hunter_elf, args.ranges_dir / "hunter-x-ranges.csv", RECOVERED_SWITCH_BODY_SIZES)
     powered = indexed_bodies(powered_elf, args.ranges_dir / "powered-up-ranges.csv")
     mapped = MappedText(args.hunter_x, args.mapped_text, hunter_elf) if args.mapped_text else None
     commit, committed = committed_source_files(args.git, args.powered_repo)
     manifests = sorted((ROOT / "study").glob("batch-*.json"))
-    completed = {row["hunter_x_address"] for path in manifests
-                 for row in json.loads(path.read_text(encoding="utf-8"))["functions"]}
+    prior = [json.loads(path.read_text(encoding="utf-8")) for path in manifests]
+    for position, batch in enumerate(prior):
+        batch_function_count(batch, position == len(prior) - 1)
+    if args.apply and prior and prior[-1].get("final_batch"):
+        parser.error("The smaller final batch already exists.")
+    completed = {row["hunter_x_address"] for batch in prior for row in batch["functions"]}
     candidates = sorted(exact_candidates(hunter, powered, committed), key=lambda row: (-len(row[3]), row[0]))
     remaining = [row for row in candidates if row[0] not in completed]
     additional = sorted(
@@ -299,12 +322,20 @@ def main():
     with (ROOT / "index/main-functions.csv").open(newline="", encoding="utf-8") as file:
         index = {int(row["address"], 16): row for row in csv.DictReader(file)}
     imports = {address for address, row in index.items() if row["psp_import_stub"] == "true"}
+    eligible_remaining = len(index) - len(imports) - len(completed)
+    if args.final_size is not None and not args.final_size <= eligible_remaining < BATCH_SIZE:
+        parser.error("--final-size requires fewer than 50 remaining eligible functions and must fit that inventory.")
+    batch_size = args.final_size or BATCH_SIZE
     layouts, sparse_digest = {}, None
     sparse_path = args.ranges_dir / "hunter-x-sparse-ranges.csv"
     call_bodies = defaultdict(list, {body: list(rows) for body, rows in hunter.items()})
+    _, text_start, text, _, _ = hunter_elf
     if sparse_path.is_file():
         layouts, sparse_digest = read_sparse_ranges(sparse_path)
-        _, text_start, text, _, _ = hunter_elf
+        for address, (previous, corrected) in RECOVERED_SWITCH_BODY_SIZES.items():
+            layout = layouts.pop(address, None)
+            if layout and (layout.body_size, layout.span_size) != (previous, corrected):
+                raise ValueError(f"{address:08x} differs from the recovered switch instruction span")
         for address, layout in layouts.items():
             row = index[address]
             if layout.body_size != int(row["body_bytes"]):
@@ -312,6 +343,13 @@ def main():
             if address not in imports and f"{address:08x}" not in completed:
                 body = layout.materialize(text, BASE + text_start)
                 call_bodies[body].append((address, False))
+    for address, (_, size) in RECOVERED_SWITCH_BODY_SIZES.items():
+        if f"{address:08x}" in completed:
+            continue
+        start = address - BASE - text_start
+        body = text[start:start + size]
+        if not any(row[0] == address for row in call_bodies[body]):
+            call_bodies[body].append((address, False))
     wrappers = sorted(
         call_candidates(hunter_elf, call_bodies, completed | {row[0] for row in remaining}
                         | {row[0] for row in additional}, mapped, imports, layouts),
@@ -324,7 +362,7 @@ def main():
     print(f"{len(wrappers)} fixed-frame call reconstructions available")
     if not args.apply:
         return
-    new_count = max(0, BATCH_SIZE - len(remaining))
+    new_count = max(0, batch_size - len(remaining))
     needed_cop1 = max(0, new_count - len(additional))
     selected_cop1 = covered_cop1_candidates(cop1, needed_cop1) if needed_cop1 else []
     needed_vfpu = max(0, new_count - len(additional) - len(selected_cop1))
@@ -338,11 +376,11 @@ def main():
     selected_wrappers = (covered_call_candidates(wrappers, needed_wrappers, coverage_cache, LoadedData(args.hunter_x))
                          if needed_wrappers else [])
     if len(selected_wrappers) < needed_wrappers:
-        raise SystemExit("Fewer than 50 supported candidates remain for a future batch.")
+        raise SystemExit(f"Fewer than {batch_size} supported candidates remain for a future batch.")
 
     files = {}
     functions = []
-    for hx, pu, symbol, body in remaining[:BATCH_SIZE]:
+    for hx, pu, symbol, body in remaining[:batch_size]:
         path = f"src/{symbol}.c"
         bank_copy = pu == BANK_COPY_MATCHES.get(hx)
         source_closure(args.powered_repo, committed, path, files)
@@ -479,6 +517,7 @@ def main():
 
     manifest = {
         "batch": number,
+        **({"final_batch": True} if args.final_size is not None else {}),
         "powered_rock_commit": commit,
         "hunter_x_elf_sha256": hunter_elf[0],
         "powered_up_elf_sha256": powered_elf[0],

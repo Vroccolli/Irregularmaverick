@@ -15,10 +15,10 @@ function bodies between the two retail games after masking relocation operands.
 | Status | Functions | Original body bytes | Share of study functions |
 | --- | ---: | ---: | ---: |
 | C reused from Powered Up | 117 | 13,852 | 1.82% |
-| C reconstructed for Maverick Hunter X | 6,283 | 1,609,104 | 97.76% |
-| Awaiting C | 27 | 48,712 | 0.42% |
+| C reconstructed for Maverick Hunter X | 6,304 | 1,643,128 | 98.09% |
+| Awaiting C | 6 | 16,324 | 0.09% |
 | PSP import stub | 176 | 1,408 | Excluded |
-| **Total eligible** | **6,427** | **1,671,668** | **100.00%** |
+| **Total eligible** | **6,427** | **1,673,304** | **100.00%** |
 
 | Batch | Powered Up reuse | New C | Integrated test |
 | --- | ---: | ---: | --- |
@@ -150,10 +150,11 @@ function bodies between the two retail games after masking relocation operands.
 | [126](study/batch-126.json) | 0 | 50 | [Passed](study/check-126.json) |
 | [127](study/batch-127.json) | 0 | 50 | [Passed](study/check-127.json) |
 | [128](study/batch-128.json) | 0 | 50 | [Passed](study/check-128.json) |
+| [129](study/batch-129.json) | 0 | 21 | [Passed](study/check-129.json) |
 
-Each batch contains 50 functions. The integration checks link the study C
-with strict warnings and run the bounded behavior comparisons documented in
-the study workflow. These are host-side checks.
+Standard batches contain 50 functions. The final batch contains 21 functions.
+The integration checks link the study C with strict warnings and run the
+bounded host-side behavior comparisons documented in the study workflow.
 
 <!-- study-progress:end -->
 

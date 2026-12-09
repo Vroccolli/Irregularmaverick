@@ -2934,7 +2934,7 @@ address,name,body_bytes,instructions,psp_import_stub,thunk
 088ce2c0,"FUN_088ce2c0",104,26,false,false
 088ce328,"FUN_088ce328",1072,268,false,false
 088ce758,"FUN_088ce758",352,88,false,false
-088ce8b8,"FUN_088ce8b8",380,95,false,false
+088ce8b8,"FUN_088ce8b8",1320,330,false,false
 088cede0,"FUN_088cede0",336,84,false,false
 088cef38,"FUN_088cef38",492,123,false,false
 088cf128,"FUN_088cf128",1156,289,false,false
@@ -3357,7 +3357,7 @@ address,name,body_bytes,instructions,psp_import_stub,thunk
 088f6d10,"FUN_088f6d10",104,26,false,false
 088f6d78,"FUN_088f6d78",1760,440,false,false
 088f7458,"FUN_088f7458",860,215,false,false
-088f77b4,"FUN_088f77b4",1264,316,false,false
+088f77b4,"FUN_088f77b4",1960,490,false,false
 088f7f5c,"FUN_088f7f5c",1220,305,false,false
 088f8428,"FUN_088f8428",1380,345,false,false
 088f898c,"FUN_088f898c",464,116,false,false

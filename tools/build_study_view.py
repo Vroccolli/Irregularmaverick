@@ -5,6 +5,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from reuse_powered_up import batch_function_count
+
 
 ROOT = Path(__file__).resolve().parents[1]
 LABELS = {
@@ -20,11 +22,12 @@ def load_study():
         index = {row["address"]: row for row in csv.DictReader(file)}
     batches = []
     checked = {}
-    for path in sorted((ROOT / "study").glob("batch-*.json")):
+    manifests = sorted((ROOT / "study").glob("batch-*.json"))
+    function_count = 0
+    for position, path in enumerate(manifests):
         data = path.read_bytes().replace(b"\r\n", b"\n")
         batch = json.loads(data)
-        if len(batch["functions"]) != 50:
-            raise ValueError(f"{path.name} does not have 50 functions")
+        function_count += batch_function_count(batch, position == len(manifests) - 1)
         checked[path.name] = hashlib.sha256(data).hexdigest()
         receipt_file = path.with_name(path.name.replace("batch-", "check-"))
         passed = False
@@ -32,7 +35,7 @@ def load_study():
             receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
             passed = (receipt["batch_sha256"] == checked
                       and receipt["through_batch"] == batch["batch"]
-                      and receipt["functions_linked"] == 50 * batch["batch"])
+                      and receipt["functions_linked"] == function_count)
             if not passed:
                 raise ValueError(f"Stale integration receipt: {receipt_file.name}")
         batch["checked"] = passed
@@ -80,10 +83,14 @@ def update_readme(batches, functions):
         number = batch["batch"]
         reused = sum(row["kind"] == "powered-up" for row in batch["functions"])
         receipt = f"[Passed](study/check-{number:03}.json)" if batch["checked"] else "Pending"
-        lines.append(f"| [{number:03}](study/batch-{number:03}.json) | {reused} | {50 - reused} | {receipt} |")
-    lines.extend(["", "Each batch contains 50 functions. The integration checks link the study C",
-                  "with strict warnings and run the bounded behavior comparisons documented in",
-                  "the study workflow. These are host-side checks.", ""])
+        new = len(batch["functions"]) - reused
+        lines.append(f"| [{number:03}](study/batch-{number:03}.json) | {reused} | {new} | {receipt} |")
+    batch_description = "Standard batches contain 50 functions."
+    if batches and batches[-1].get("final_batch"):
+        batch_description += f" The final batch contains {len(batches[-1]['functions'])} functions."
+    lines.extend(["", batch_description,
+                  "The integration checks link the study C with strict warnings and run the",
+                  "bounded host-side behavior comparisons documented in the study workflow.", ""])
     readme = ROOT / "README.md"
     previous = readme.read_text(encoding="utf-8")
     start, end = "<!-- study-progress:start -->", "<!-- study-progress:end -->"

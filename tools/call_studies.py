@@ -2,10 +2,11 @@
 
 import struct
 from functools import partial
+from hashlib import sha256
 
 from call_control_flow import (
-    control_flow_body, frame_allocation, frame_register, local_jump_targets, loop_visit_limit, return_stack_release,
-    return_value_setup,
+    DISABLED_LINK_BODY_SHA256, DISABLED_LINK_ROUTINE, control_flow_body, frame_allocation, frame_register,
+    local_jump_targets, loop_visit_limit, return_stack_release, return_value_setup,
 )
 from extended_call import EXTENDED_ARGUMENTS, FRAME_POINTER
 
@@ -528,7 +529,12 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
                 continue
             covered = [(i, moves[address - BASE + 4 * i]) for i in owned_words
                        if address - BASE + 4 * i in moves]
-            expected_calls = sorted((site, 4) for site in (*direct, *jumps))
+            optional_links = {8, 23} if address == DISABLED_LINK_ROUTINE else set()
+            if any(slot >= len(words) or words[slot] != 0x0C000000 for slot in optional_links):
+                continue
+            site_calls = [site for site in calls if site not in optional_links]
+            site_direct = [site for site in direct if site not in optional_links]
+            expected_calls = sorted((site, 4) for site in (*site_direct, *jumps))
             if [entry for entry in covered if entry[1] & 255 == 4] != expected_calls:
                 continue
             projected_body, data_relocations = body, []
@@ -540,6 +546,11 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
                 projected_body, data_relocations = projection
                 current_classic = decode_frame(projected_body) if not indirect else None
                 current_context = decode_context(projected_body)
+            if optional_links:
+                if current_context is None or sha256(projected_body).hexdigest() != DISABLED_LINK_BODY_SHA256:
+                    continue
+                current_classic = None
+                current_context = (*current_context[:-1], site_calls)
             floating = any(map(has_cop1, words))
             saturating_trunc = floating and any(map(trunc_word, words))
             frame_pointer = current_context and any(reg == 30 for reg, _ in current_context[3])
@@ -552,7 +563,7 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
                 multiple_exits = current_context[0].count(0x03E00008) > 1
                 simple_frame = words[0] >> 16 == 0x27BD and words[-2] == 0x03E00008 and not return_value_setup(words[-3])
                 saved_floating = any(reg >= 32 for reg, _ in current_context[3])
-                if current_context[1] and simple_frame and not (
+                if not optional_links and current_context[1] and simple_frame and not (
                     multiple_exits or frame_pointer or saved_floating or switch_tables or jumps
                 ):
                     if not floating and not indirect:
@@ -598,7 +609,7 @@ def call_candidates(elf, bodies, excluded, mapped=None, imports=(), layouts=None
                     {"word": call, "type": 4, "target": f"{direct_targets[call]:08x}",
                      **({"psp_import_stub": True} if direct_targets[call] in imports else {})}
                     if call in direct_targets else {"word": call, "target_register": words[call] >> 21 & 31}
-                    for call in calls
+                    for call in site_calls
                 ]
                 yield (f"{address:08x}", body, statements, metadata, expanded, projected_body,
                        data_relocations, floating, switch_tables, layout)

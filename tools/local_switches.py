@@ -2,11 +2,32 @@
 
 import struct
 from dataclasses import dataclass
+from hashlib import sha256
 
 from compare_builds import BASE
 from cop1_studies import any_branch, translate_cop1
 from leaf_studies import immediate_signed
 from switch_bounds import SIGNED_WORD, dispatch_shapes, fallthrough, guarded_dispatches, step
+
+
+# These guards use taken edges or a predicate computed on multiple incoming paths.
+AUDITED_DISPATCHES = {
+    # PC 14's taken edge enters PC 24 with 7 <= a0 < 63. PC 24 requires a0 >= 50.
+    0x08833208: ("702dbc9ed18fa219cc3009c6432a72d41ce37c26105b9d375876d7594cd0350d",
+                 ((22, 7), (30, 13))),
+    # The taken slot at PC 17 and the comparison at PC 80 both compute s1 < 8.
+    0x088CE8B8: ("04edc26b67a5ab1844db22f0158500cefd34911b79469cb482f0d0441ab2f44c", ((87, 8),)),
+    # The three actor bands are [0, 31], [50, 61], and [100, 120].
+    0x088F77B4: ("a06ed5ef0cb7364a98ecc7ef69999af8725ae3e0e0fc17cf6d17b2511fd1640e",
+                 ((20, 32), (31, 12), (39, 21))),
+    # The second path uses PC 18 to require a0 >= 100 and PC 20 to require a0 < 111.
+    0x0892D210: ("202f6726604936c396d65d96a7bcbbeac9eee510e81fc5ed7493d31ea130cb4e",
+                 ((16, 29), (26, 11))),
+}
+
+# The original index omitted dispatch arms that have no other function owner.
+# The audited tables reach every instruction in these formerly disjoint spans.
+RECOVERED_SWITCH_BODY_SIZES = {0x088CE8B8: (380, 1320), 0x088F77B4: (1264, 1960)}
 
 
 @dataclass(frozen=True)
@@ -66,6 +87,8 @@ class SwitchTables:
                           for pc, word in enumerate(words) if any_branch(word)}
         data_pairs = {(pair["hi_word"], pair["lo_word"]): int(pair["address"], 16)
                       for pair in data_relocations if "address" in pair}
+        if address in AUDITED_DISPATCHES:
+            return self._identify_audited(address, body, words, data_pairs)
         tables = []
         guarded = set()
         taken_prefixes = set()
@@ -96,6 +119,21 @@ class SwitchTables:
         incoming = direct_entries | computed_entries
         if incoming & guarded or computed_entries & taken_prefixes:
             return ()
+        return tuple(tables)
+
+    def _identify_audited(self, address, body, words, data_pairs):
+        expected, dispatches = AUDITED_DISPATCHES[address]
+        if sha256(body).hexdigest() != expected:
+            return ()
+        tables = []
+        for jump, count in dispatches:
+            table_address = data_pairs.get((jump - 3, jump - 1))
+            if table_address is None:
+                return ()
+            targets = self.words_at(table_address, count, address, address + len(body))
+            if not targets or any(words[(target - address) // 4] == 0xFFFFFFFF for target in targets):
+                return ()
+            tables.append(SwitchTable(jump, table_address, targets))
         return tuple(tables)
 
     def _identify_taken_range(self, address, words, jump, data_pairs):

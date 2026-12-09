@@ -145,6 +145,9 @@ def register_expression(word, values):
         return rd, f"({left} ^ 0x80000000u) < ({right} ^ 0x80000000u)"
     if operation == 43:
         return rd, f"{left} < {right}"
+    if operation in (44, 45):
+        comparison = ">" if operation == 44 else "<"
+        return rd, f"({left} ^ 0x80000000u) {comparison} ({right} ^ 0x80000000u) ? {left} : {right}"
     return None
 
 

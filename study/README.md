@@ -1,8 +1,9 @@
 # C study workflow
 
 The study targets Maverick Hunter X's main executable, `BOOT.BIN` (ULUS-10068).
-Each batch has 50 functions. Its manifest records the analysis addresses,
-original byte counts and hashes, C symbols, source files, and source hashes.
+Standard batches contain 50 functions. The final batch contains 21 functions.
+Each manifest records the analysis addresses, original byte counts and hashes,
+C symbols, source files, and source hashes.
 The [treemap](function-treemap.html) uses original body bytes for its area and
 purple for copied Powered Up studies. Green marks C reconstructed for this
 game. Download the HTML and open it locally to inspect and filter the map.
@@ -227,7 +228,17 @@ game. Download the HTML and open it locally to inspect and filter the map.
   The manifest pins the original bytes, the resolved
   operands, and the projected instruction stream. Tests use those resolved
   addresses with mocked memory.
-- **Integration.** After a full batch is present, the checker compares original
+- **Execution prefixes.** Some original routines enter an indefinite service
+  loop. The checker compares their memory operations and calls through a
+  controlled boundary after several iterations. It also checks the menu exit
+  routine's returning paths and its service-loop path. The runtime initializer
+  preserves the first unresolved retail call at address zero and accepts the
+  kernel context as an explicit input to the study.
+- **Recovered switch ranges.** The relocated PSP jump tables reach instruction
+  spans omitted from the original function export. The index records 1,320
+  bytes for `088ce8b8` and 1,960 bytes for `088f77b4`. The recovered spans have
+  no overlap with other indexed functions.
+- **Integration.** Once a batch is complete, the checker compares original
   bodies and source pins, links the current and prior batches with strict
   compiler warnings and unresolved symbols treated as errors, and resolves
   every registered C symbol. The bounded tests include two reused packet
@@ -271,10 +282,10 @@ $gcc = 'C:/Strawberry/c/bin/gcc.exe'
 python -B ./tools/reuse_powered_up.py --hunter-x $hunter --powered-up $powered `
     --powered-repo $poweredRepo --ranges-dir $ranges --mapped-text $mapped --git $git
 
-# Add --apply to the command above to write the next batch of 50.
+# Add --apply to write the next batch of 50. Add --final-size for a smaller final batch.
 # Run the integration check after completing a batch, adjusting --through.
 python -B ./tools/check_c_batch.py --hunter-x $hunter --powered-up $powered `
-    --through 128 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
+    --through 129 --mapped-text $mapped --output-dir ./local/build --cc $gcc --record
 
 python -B ./tools/build_study_view.py
 ```
