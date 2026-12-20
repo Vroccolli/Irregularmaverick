@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-iso = Path(__file__).resolve().parents[1] / "Mega Man - Maverick Hunter X (USA).iso"
+iso = Path(__file__).resolve().parents[2] / "Mega Man - Maverick Hunter X (USA).iso"
 inspector = Path(r"V:\PoweredRock-backups\decomm-2026-12-06\workspace\tools\inspect_iso.py")
 with iso.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()

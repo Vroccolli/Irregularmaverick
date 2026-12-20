@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 set "W=V:\PoweredRock-backups\decomm-2026-12-06\workspace"
 set "P=%W%\local\static-recomp-pilot"
-set "E=%~dp0..\maverick-hunter-x-study\local\disc\PSP_GAME\SYSDIR\BOOT.BIN"
+set "E=%~dp0..\local\disc\PSP_GAME\SYSDIR\BOOT.BIN"
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
 if not exist build mkdir build
 cd build

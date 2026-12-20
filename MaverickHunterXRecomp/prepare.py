@@ -44,7 +44,7 @@ for _, off, addr, _, size, _, _, _ in segments:
 Path('image.bin').write_bytes(image)
 print(count, 'relocations processed, image size',len(image))
 import csv
-with open('../../maverick-hunter-x-study/index/main-functions.csv') as f:
+with open(Path(__file__).with_name('main-functions.csv')) as f:
     entries=sorted({int(row['address'],16)-0x8804000 for row in csv.DictReader(f)
                     if row['psp_import_stub']=='false'})
 if len(entries)!=6427 or min(entries)<0 or max(entries)>=0x1a10b0:

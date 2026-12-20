@@ -13,7 +13,7 @@ for f in gen.glob('mhx_funcs_*.c'):
     entries.update(int(a,16) for a in re.findall(r'void psp_func_([0-9A-F]{8})\(void\) \{',s))
 seeds=set(map(lambda x:int(x,16),re.search(r'known\[\] = \{([^}]+)',(root/'main.c').read_text())[1].split(',')))
 import csv
-with open(root.parent.parent/'maverick-hunter-x-study/index/main-functions.csv') as f:
+with open(root.parent/'main-functions.csv') as f:
     catalog={int(r['address'],16)-0x8804000 for r in csv.DictReader(f) if r['psp_import_stub']=='false'}
 imports=set(int(a,16) for a in re.findall(r'void psp_import_([0-9A-F]{8})',(gen/'mhx_imports.c').read_text()))
 text=set(range(0,0x1a10b0,4))

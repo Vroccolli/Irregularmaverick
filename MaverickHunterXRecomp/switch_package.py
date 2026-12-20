@@ -43,7 +43,7 @@ def package(out,dk,cc,flags,objects):
     iso = app/'MaverickHunterX.iso'
     expected = re.search(r'DISC_SHA256 "([a-f0-9]+)"',Path('build/disc_config.h').read_text())[1]
     if not iso.exists():
-        shutil.copyfile('../Mega Man - Maverick Hunter X (USA).iso',iso)
+        shutil.copyfile('../../Mega Man - Maverick Hunter X (USA).iso',iso)
     with iso.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest()!=expected: raise ValueError('Wrong SD copy of ISO')
     print(nro.resolve(),nro.stat().st_size,'bytes, ISO verified')
