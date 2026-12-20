@@ -8,7 +8,7 @@ def require(success, message):
 
 root=Path(sys.argv[1])
 log=(root/'boot.log').read_text()
-for expected in ('MHX Switch 0.4.4','SD slot roundtrip and overwrite guard passed',
+for expected in ('MHX Switch 0.4.5','SD slot roundtrip and overwrite guard passed',
                  'Read MMMHX0000 cap 36 len 0 result 00000000',
                  'Write MMMHX0001 cap 36 len 36 result 00000000',
                  'Exit after 1798 presents, guest faults 0'):

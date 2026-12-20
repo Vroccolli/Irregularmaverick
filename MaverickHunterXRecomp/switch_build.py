@@ -12,13 +12,13 @@ out = Path('build/nx')
 out.mkdir(exist_ok=True)
 flags = ['-march=armv8-a+crc+crypto','-mtune=cortex-a57','-mtp=soft','-fPIE','-D__SWITCH__',
          '-std=gnu11','-ffp-contract=off','-fno-strict-aliasing','-fwrapv','-ffunction-sections',
-         '-fdata-sections','-fmax-errors=3','-Ibuild/toolkit/include','-Ibuild/generated','-I'+str(dk/'libnx/include')]
+         '-fdata-sections','-fmax-errors=3','-Itoolkit/include','-Ibuild/generated','-I'+str(dk/'libnx/include')]
 from pause_return import restore_pause_return, restore_victory_return
 restore_pause_return(Path("build/generated/mhx_funcs_017.c"))
 restore_victory_return(Path("build/generated/mhx_funcs_144.c"))
 generated = [Path('build')/p for p in Path('build/sources.rsp').read_text().split()]
-runtime = [Path('build/toolkit/src')/(s+'.c') for s in ('cpu','mem','dispatch')] + [Path('mhx_vfpu.c')]
-headers = list(Path('build/toolkit/include').rglob('*.h')) + list(Path('build/generated').glob('*.h'))
+runtime = [Path('toolkit/src')/(s+'.c') for s in ('cpu','mem','dispatch')] + [Path('mhx_vfpu.c')]
+headers = list(Path('toolkit/include').rglob('*.h')) + list(Path('build/generated').glob('*.h'))
 stamp = max(p.stat().st_mtime_ns for p in headers)
 def compile_unit(src):
     obj = out/(src.stem+'.o')

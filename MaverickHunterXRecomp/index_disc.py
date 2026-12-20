@@ -1,31 +1,32 @@
-"""Build the read-only disc table from the same US ISO used at runtime."""
+"""Read the two required inputs using the fixed layout of the verified US disc."""
+from pathlib import Path
 import hashlib
 import json
-from pathlib import Path
-import subprocess
 import sys
 
-iso = Path(__file__).resolve().parents[2] / "Mega Man - Maverick Hunter X (USA).iso"
-inspector = Path(r"V:\PoweredRock-backups\decomm-2026-12-06\workspace\tools\inspect_iso.py")
+iso = Path(sys.argv[1]).resolve()
+layout = Path(__file__).with_name("files.inc").read_text()
 with iso.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()
     if digest != "da9d4b1a4af58a8e7b4fab325dcc95c44df7e2124f9b1edbf4284491bc69db27":
-        raise ValueError("Wrong ULUS10068 disc")
-    info = json.loads(subprocess.check_output([sys.executable, inspector, iso]))
-    entries = info["entries"]
-    if info["volume"]["logical_block_size_bytes"] != 2048 or len(entries) != 31:
-        raise ValueError("Unexpected ISO layout")
-    rows = []
-    for e in entries:
-        offset, size = 2048 * e["lba"], e["size_bytes"]
-        if offset + size > iso.stat().st_size:
-            raise ValueError(e["path"])
-        rows.append('{%s,%d,%d,%d},\n' % (json.dumps("disc0:" + e["path"]), e["lba"], size, e["directory"]))
-        if e["path"].endswith("/rockx_pack.loc"):
-            stream.seek(offset)
-            archive_index = stream.read(size)
-            print(e, hashlib.sha256(archive_index).hexdigest())
-Path("files.inc").write_text("".join(rows))
+        raise SystemExit("Expected the uncompressed US ULUS10068 ISO")
+
+with iso.open("rb") as stream:
+    files = {}
+    for row in layout.splitlines():
+        name, sector, size, directory = json.loads("[" + row[1:-2] + "]")
+        if not directory:
+            files[name] = (sector * 2048, size)
+
+    def read_file(name):
+        offset, size = files["disc0:/PSP_GAME/" + name]
+        stream.seek(offset)
+        return stream.read(size)
+
+    Path("BOOT.BIN").write_bytes(read_file("SYSDIR/BOOT.BIN"))
+    archive_index = read_file("USRDIR/rockx_pack.loc")
+
+Path("files.inc").write_text(layout)
 Path("disc_config.h").write_text(
     '#define DISC_PATH L' + json.dumps(str(iso)) + '\n#define DISC_SHA256 "' + digest + '"\n'
     + 'static const unsigned char expected_index[] = {' + ','.join(map(str, archive_index)) + '};\n')

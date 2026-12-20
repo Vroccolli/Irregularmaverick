@@ -19,8 +19,8 @@ asset=struct.unpack_from('<I',data,24)[0]
 check(data[16:20]==b'NRO0' and data[asset:asset+4]==b'ASET','invalid Switch application')
 nacp,size,rom,length=struct.unpack_from('<QQQQ',data,asset+24)
 meta=data[asset+nacp:asset+nacp+size]
-check(meta.startswith(b'Maverick Hunter X - Native') and b'0.4.4' in meta,'wrong NACP')
-for stage in ('vert','frag','select','intro','rays','glow'):
+check(meta.startswith(b'Maverick Hunter X - Native') and b'0.4.5' in meta,'wrong NACP')
+for stage in ('vert','frag','select','intro','rays','glow','movie'):
     shader=(root/f'build/nx/mhx.{stage}.dksh').read_bytes()
     check(shader.startswith(b'DKSH') and shader in data,'missing deko3d '+stage)
 check(asset+rom+length==len(data),'RomFS size mismatch')
@@ -34,7 +34,7 @@ with (app/'MaverickHunterX.iso').open('rb') as f:
 print('Package verified',hashlib.sha256(data).hexdigest())
 if args.results:
     log=(args.results/'boot.log').read_text()
-    for marker in ('MHX Switch 0.4.4','Handoff passed, 230 constructors','Disc SHA-256 verified',
+    for marker in ('MHX Switch 0.4.5','Handoff passed, 230 constructors','Disc SHA-256 verified',
                    'deko3d 1280x720, 1270x720 viewport','Display ready, self-test 1'):
         check(marker in log,marker+' missing')
     check("SD slot roundtrip and overwrite guard passed" in log,"missing SD save test")

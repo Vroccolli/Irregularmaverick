@@ -1,6 +1,6 @@
 """Link the Switch runtime and keep the user's read-only disc separate."""
 from pathlib import Path
-import hashlib, re, shutil, subprocess
+import os, hashlib, re, shutil, subprocess
 
 def shaders(out,dk):
     arrays=[]
@@ -15,8 +15,8 @@ def shaders(out,dk):
 def package(out,dk,cc,flags,objects):
     context = out/'nx_context.o'
     subprocess.run([cc,'-c','nx_context.S','-o',context],check=True)
-    ff=Path.home()/'dev/Recompile/ChronicleTwo-PC-Switch/.kazarov/switch/deps/ffmpeg-7.1-5/opt/devkitpro/portlibs/switch'
-    dav=ff.parents[4]/'dav1d-1.5.0-1/opt/devkitpro/portlibs/switch'
+    ff = Path(os.environ.get('MHX_FFMPEG', dk/'portlibs/switch'))
+    dav = Path(os.environ.get('MHX_DAV1D', dk/'portlibs/switch'))
     subprocess.run([cc,*flags,'-O2','-I'+str(ff/'include'),'-c','nx_atrac.c','-o',out/'nx_atrac.o'],check=True)
     subprocess.run([cc,*flags,'-O2','-I'+str(ff/'include'),'-c','movie.c','-o',out/'movie.o'],check=True)
     objects=objects+[out/'nx_atrac.o',out/'movie.o']
@@ -43,7 +43,7 @@ def package(out,dk,cc,flags,objects):
     iso = app/'MaverickHunterX.iso'
     expected = re.search(r'DISC_SHA256 "([a-f0-9]+)"',Path('build/disc_config.h').read_text())[1]
     if not iso.exists():
-        shutil.copyfile('../../Mega Man - Maverick Hunter X (USA).iso',iso)
+        shutil.copyfile(os.environ['MHX_ISO'],iso)
     with iso.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest()!=expected: raise ValueError('Wrong SD copy of ISO')
     print(nro.resolve(),nro.stat().st_size,'bytes, ISO verified')

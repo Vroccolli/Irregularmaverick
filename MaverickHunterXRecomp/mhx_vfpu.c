@@ -1,5 +1,5 @@
 #define psp_vtfm toolkit_vtfm
-#include "build/toolkit/src/vfpu.c"
+#include "toolkit/src/vfpu.c"
 
 // All seven conditional moves in this image are vcmovt with selector CC0.
 // A false predicate still consumes the pending prefix, including source negation.

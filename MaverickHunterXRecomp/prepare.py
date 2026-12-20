@@ -61,7 +61,7 @@ for off in range(0x1cbb50,0x1cbef0,8):
         raise ValueError(f'Bad stage table entry at {off:x}')
     if target: entries.append(target)
 entries=sorted(set(entries))
-src=Path('toolkit/tools/allegrexrecomp/main.c').read_text(encoding='utf8')
+src=(Path(__file__).parent/'toolkit/tools/allegrexrecomp/main.c').read_text(encoding='utf8')
 for old,new in [('an->size = e->seg[0].filesz;', 'an->size = e->stub_addr + e->stub_size - an->base;'),
                 ('int cap = 1 + 512 + nptr_avail;',f'int cap = 1 + 512 + nptr_avail + {len(entries)};'),
                 ('seeds[nseeds++] = e->entry;', 'seeds[nseeds++] = e->entry;\nstatic const uint32_t known[] = {'+','.join(map(hex,entries))+'};\nfor(unsigned i=0;i<sizeof known/sizeof *known;i++) seeds[nseeds++]=known[i];')]:

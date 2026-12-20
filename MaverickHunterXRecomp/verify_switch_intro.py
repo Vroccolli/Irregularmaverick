@@ -5,7 +5,7 @@ import sys
 
 root=Path(sys.argv[1])
 log=(root/'boot.log').read_text()
-if 'MHX Switch 0.4.4' not in log or 'Exit after 1898 presents, guest faults 0' not in log:
+if 'MHX Switch 0.4.5' not in log or 'Exit after 1898 presents, guest faults 0' not in log:
     raise SystemExit('Incomplete introduction replay')
 with (root/'timing.csv').open() as f:
     rows={int(r['frame']):r for r in csv.DictReader(f)}

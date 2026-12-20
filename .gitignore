@@ -1,0 +1,6 @@
+*.iso
+*.cso
+*.prx
+*.bin
+*.elf
+/local/
